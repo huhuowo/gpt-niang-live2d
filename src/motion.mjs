@@ -1,0 +1,80 @@
+import {gestureDuration} from './attention.mjs';
+// All coordinates in this module are device-independent. Only the drawing buffer uses physical pixels.
+export const budgets = {
+  lite: {texture:384, minimum:320, maximum:640, active:60, idle:60, saver:4},
+  full: {texture:0, minimum:448, maximum:1152, active:60, idle:60, saver:8}
+};
+const clamp = (x,min=-1,max=1)=>Math.max(min,Math.min(max,x));
+export function resolution(mode,logical,dpr){
+  const b=budgets[mode];
+  return Math.ceil(clamp(logical*dpr*(mode==='lite'?1.06:1.24),b.minimum,b.maximum)/8)*8;
+}
+export function pointAt(px,py,box,portrait){
+  // Use the same neutral eye line as profileFor. At the bottom of the
+  // desktop the available downward travel is less than one widget width.
+  const u=(px-box.x)/box.width,v=(py-box.y)/box.height;
+  const inside=u>=0&&v>=0&&u<1&&v<1;
+  const h=v*box.height/box.width;
+  if(portrait){
+    const dy=(portrait.wide?.31:.37)-h;
+    return {u,v,x:Math.tanh((u-.5)*1.5),y:Math.tanh(dy*(dy>0?2.7:2.15)),inside};
+  }
+  return {u,v,x:clamp((u-.5)/2.1),y:clamp((.41-h)/2.1),inside};
+}
+export function animate({state='idle',elapsed=0,gesture,age=0,x=0,y=0,pulse=0},actions){
+  const pose={};
+  if(state==='thinking'){
+    x*=.18;y=actions.lookDown+Math.sin(elapsed*.002)*.065;
+    pose.ParamBrowLY=pose.ParamBrowRY=-.22;
+    pose.ParamMouthForm=-.14;
+  }else if(state==='done'){
+    const smile=clamp((elapsed-120)/340,0,1)*clamp((3000-elapsed)/400,0,1);
+    y=actions.lookUp;x*=.22;
+    pose.ParamMouthForm=.93*smile;
+    pose.ParamMouthOpenY=.24*smile;
+    pose.ParamEyeLSmile=pose.ParamEyeRSmile=.73*smile;
+    pose.ParamBrowLY=pose.ParamBrowRY=.33*smile;
+  }
+  const duration=gestureDuration(gesture);
+  if(gesture && age<duration){
+    const f=Math.min(1,age/145,(duration-age)/350);
+    if(gesture==='pat'||gesture==='rub'){
+      pose.ParamEyeLOpen=pose.ParamEyeROpen=1-.96*f;
+      pose.ParamEyeLSmile=pose.ParamEyeRSmile=f;
+      pose.ParamMouthForm=f;pose.ParamAngleZ=(gesture==='rub'?-5+3*Math.sin(age*.004):-actions.tilt)*f;
+      y=.25;
+    }else if(gesture==='winkLeft'||gesture==='winkRight'){
+      const left=gesture==='winkLeft';
+      const wink=Math.min(1,age/105,Math.max(0,(duration-age-80)/175));
+      pose.ParamEyeROpen=left?1-wink:1;pose.ParamEyeLOpen=left?1:1-wink;
+      pose.ParamEyeRSmile=left?f:0;pose.ParamEyeLSmile=left?0:f;
+      pose.ParamMouthForm=.95*f;pose.ParamMouthOpenY=.19*f;pose.ParamAngleZ=(left?-7:7)*f;
+    }else if(gesture==='cheek'){
+      pose.ParamEyeLSmile=pose.ParamEyeRSmile=.7*f;
+      pose.ParamMouthForm=.9*f;pose.ParamMouthOpenY=.19*f;
+    }else{
+      pose.ParamEyeStarry=f;pose.ParamBrowLY=pose.ParamBrowRY=.55*f;
+      pose.ParamMouthOpenY=.66*f;pose.ParamMouthForm=.28*f;y=.46;
+    }
+  }
+  if(pulse>.01){
+    pose.ParamBodyAngleZ=4*pulse*Math.sin(elapsed*.005);
+    pose.ParamBodyAngleY=5*pulse;
+    y=clamp(y+.25*pulse);
+  }
+  // The old Astra pack crossfades a second lit jaw at +8.2 degrees.
+  // Keep the gaze free to travel while pitch rolls off smoothly below that boundary.
+  const gaze=y,gazeX=x;
+  if(actions.astra){
+    if(y>0){
+      y=.446*Math.tanh(y/.446);
+      x*=1-.17*(y/.446)**2;
+    }
+  }
+  return {x,y,gazeX,gaze,pose};
+}
+export function opaque(mask,u,v){
+  if(!mask||u<0||u>=1||v<0||v>=1)return false;
+  const w=Math.sqrt(mask.length);
+  return mask[Math.floor(v*w)*w+Math.floor(u*w)]>=30;
+}

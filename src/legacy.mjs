@@ -1,0 +1,94 @@
+// Native 4x4 part control grids predate head9Axis.deformers. Version 0.18
+// accepts the same pose payload on a warp, but silently skips parts/groups.
+const keys=['center','up','down','left','right','upLeft','upRight','downLeft','downRight'];
+function poses(src){
+  const result={};
+  for(const key of keys){
+    const grid=src?.[key];
+    if(grid==null)continue;
+    if(![grid.dx,grid.dy].every(a=>Array.isArray(a)&&a.length===16&&a.every(Number.isFinite)))
+      throw Error('Invalid legacy control grid: '+key);
+    result[key]={dx:grid.dx,dy:grid.dy};
+  }
+  return Object.keys(result).length?result:null;
+}
+// Sample the original cubic patch on the original UVs. Group offsets
+// are added on the undeformed part, never applied to a displaced child.
+function basis(t){
+  const x=Math.max(0,Math.min(1,t)),y=1-x;
+  return [y**3,3*x*y*y,3*x*x*y,x**3];
+}
+function evaluate(pose,u,v,out){
+  if(!pose)return;
+  const x=basis(u),y=basis(v);
+  for(let k=0;k<16;k++){
+    const a=x[k%4]*y[k>>2];
+    out[0]+=a*pose.dx[k];out[1]+=a*pose.dy[k];
+  }
+}
+function sample(part,grid,group,cells){
+  const result={},b=part.bounds;
+  for(const key of keys){
+    const own=grid?.[key],combined=group?.grid[key];
+    if(!own&&!combined)continue;
+    const dx=[],dy=[];
+    for(let j=0;j<=cells;j++)for(let i=0;i<=cells;i++){
+      const u=i/cells,v=j/cells,d=[0,0];
+      evaluate(own,u,v,d);
+      if(combined){
+        const g=group.bounds;
+        evaluate(combined,(b.x+b.w*u-g.x)/g.w,(b.y+b.h*v-g.y)/g.h,d);
+      }
+      dx.push(d[0]);dy.push(d[1]);
+    }
+    result[key]={dx,dy};
+  }
+  return result;
+}
+// Astra 2.0 uses several full-face meshes for tiny clipped lines. A 450px
+// widget only has ~90px across the face. Keep the contour and pupils dense,
+// and spend fewer CPU vertex updates on masks and out-of-frame clothing.
+export function desktopMesh(rig,mode){
+  const small=mode==='lite';
+  const parts=rig.parts.map(p=>{
+    if(p.mesh||p.grip||p.drape)return p;
+    if(p.id==='eye_R_starry'||p.id==='eye_L_starry'){
+      // Keep the bright core readable at widget size, clipped to the real eyelid.
+      const {x,y,w,h}=p.bounds;
+      return {...p,bounds:{x:x-w*.4,y:y-h*.285,w:w*1.8,h:h*1.57}};
+    }
+    const upperOnly=p.angleOpacity?.y?.fadeInStart>=8.2;
+    if(upperOnly)return {...p,meshCols:2,meshRows:2,visible:false};
+    const detail=/^face_(base|rim)$/.test(p.id)?(small?24:30):
+      /^face_blend_|^face_(color_edge|tone)$/.test(p.id)?(small?10:14):
+      /^eye_|^mouth_|^brow_/.test(p.id)?(small?13:18):
+      /^hair_|^back_hair/.test(p.id)?(small?16:20):(small?12:16);
+    return {...p,meshCols:Math.min(p.meshCols,detail),meshRows:Math.min(p.meshRows,detail)};
+  });
+  return {...rig,parts};
+}
+export function adaptRig(rig){
+  const head=rig.head9Axis;
+  if(!head||head.deformers||rig.deformers||(!head.parts&&!head.groups))return rig;
+  const groups=new Map(),deformers=[];
+  for(const part of rig.parts){
+    const group=head.groups?.[part.group];
+    let parent;
+    if(group?.bounds&&!group.exclude?.includes(part.id)){
+      if(!groups.has(part.group)){
+        const grid=poses(group);
+        const root=grid?{grid,bounds:group.bounds}:null;
+        groups.set(part.group,root);
+      }
+      parent=groups.get(part.group);
+    }
+    const grid=poses(head.parts?.[part.id]);
+    if(!grid&&!parent)continue;
+    const n=parent?16:8;
+    const maps=sample(part,grid,parent,n);
+    deformers.push({...maps,lattice:[n,n],id:'warp-'+deformers.length,parts:[part.id],bounds:part.bounds});
+  }
+  if(!deformers.length)return rig;
+  const {parts,groups:oldGroups,...rest}=head;
+  return {...rig,head9Axis:{...rest,deformers}};
+}

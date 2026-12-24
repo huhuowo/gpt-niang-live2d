@@ -1,0 +1,264 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {profileFor,region} from '../src/character.mjs';
+import {animate,pointAt,opaque,resolution} from '../src/motion.mjs';
+import {locationSettings,drag,locate} from '../src/position.mjs';
+import {Scene} from '../lib/src/core/scene.mjs';
+import {adaptRig,desktopMesh} from '../src/legacy.mjs';
+import {initialSettings,resized} from '../src/position.mjs';
+import {budgets} from '../src/motion.mjs';
+import {createAttention,createStroke} from '../src/attention.mjs';
+
+const rig={canvasWidth:1000,canvasHeight:1000,eyeLCenter:[530,270],eyeRCenter:[470,270],head9Axis:{}};
+test('a different model changes the hit zones without editing the event source',()=>{
+  const a=profileFor(rig,1);
+  const b=profileFor({...rig,eyeLCenter:[530,560],eyeRCenter:[470,560]},1);
+  assert.equal(region(a,.5,.27),'cheek');assert.equal(region(b,.5,.27),'pat');
+  assert.equal(region(b,.5,.56),'cheek');assert.equal(region(a,.5,.56),'wave');
+  const c=profileFor(rig,2.25);assert.equal(region(c,.5,.37),'cheek');
+  assert.equal(region(c,.5,.15),'pat');assert.equal(region(c,.85,.5),'wave');
+});
+test('semantic events, touch and volume affect independent parts of one pose',()=>{
+  const {actions}=profileFor(rig,2.25);
+  const think=animate({state:'thinking',elapsed:900},actions);
+  const done=animate({state:'done',elapsed:1000},actions);
+  assert(think.y<0&&done.y>0&&think.pose.ParamMouthForm<done.pose.ParamMouthForm);
+  assert(animate({gesture:'pat',age:400},actions).pose.ParamEyeROpen<.1);
+  assert(!Object.hasOwn(animate({gesture:'cheek',age:400},actions).pose,'ParamEyeROpen'));
+  assert.equal(animate({gesture:'wave',age:400},actions).pose.ParamEyeStarry,1);
+  assert(animate({pulse:.4,elapsed:500},actions).pose.ParamBodyAngleY>0);
+  assert.deepEqual(animate({gesture:'wave',age:1600},actions).pose,{});
+});
+test('the visual left eye is the model right eye, with a neutral bridge and distinct cheek hit zones',()=>{
+  const profile=profileFor(rig,2.25,true);
+  for(const u of [-.5,0,.5]){
+    const action=region(profile,profile.eyeU+u*profile.width,profile.eyeV);
+    const p=animate({gesture:action,age:330},profile.actions).pose;
+    if(u<0)assert(p.ParamEyeROpen===0&&p.ParamEyeLOpen===1);
+    if(u>0)assert(p.ParamEyeLOpen===0&&p.ParamEyeROpen===1);
+    if(!u)assert(action==='cheek'&&p.ParamEyeROpen===undefined);
+  }
+});
+test('cursor limits vertical warp, eyes lead shoulders and sparkle decays',()=>{
+  const focus=createAttention(()=>.5),profile=profileFor(rig,2.25,true);
+  function tick(now,starAge=Infinity){
+    const p=animate({x:1,y:1},profile.actions);
+    return focus(p,{now,dt:.025,state:'idle',age:0,direction:-1,starAge});
+  }
+  const first=tick(0);
+  assert.equal(first.y,5.5/18);assert.equal(first.x,0);
+  assert(first.pose.ParamEyeBallX>.2&&Math.abs(first.pose.ParamAngleZ)<.2);
+  for(let i=0;i<55;i++)tick(i*25);
+  assert(tick(1400).pose.ParamAngleZ>3);
+  assert.equal(tick(2000,500).pose.ParamEyeStarry,1);
+  assert.equal(tick(3800,2300).pose.ParamEyeStarry,undefined);
+  for(let i=0;i<150;i++)tick(4000+i*25);
+  assert(tick(7900).pose.ParamEyeBallX<.25);
+});
+test('portrait gaze uses the neutral eyes and reaches both ends from a bottom-docked window',()=>{
+  const box={x:35,y:600,width:200,height:194};
+  for(const wide of [true,false]){
+    const line=wide?.31:.37;
+    const at=(u,h)=>pointAt(box.x+u*box.width,box.y+h*box.width,box,{wide});
+    const e=at(.5,line),up=at(.5,0),down=at(.5,.95);
+    assert.equal(e.x,0);assert(Math.abs(e.y)<.001);
+    assert(up.y>.65&&down.y<-.84);
+    assert(at(.03,line).x<-.58&&at(.97,line).x>.58);
+    assert(!at(.5,1).inside);
+    for(const v of [0,.15,.8,1]){
+      const a=at(.32,v),b=pointAt(99,600+200*v,box);
+      assert.deepEqual([a.u,a.v,a.inside],[b.u,b.v,b.inside]);
+    }
+  }
+});
+test('Astra follow strength controls pitch and shoulders only, including at desktop extremes',()=>{
+  const {actions}=profileFor(rig,2.25,true);
+  for(const strength of [0,.5,1,1.2])for(const sign of [-1,1]){
+    const focus=createAttention();
+    let action;
+    for(let i=0;i<100;i++)action=focus(animate({x:sign,y:sign},actions),
+      {state:'idle',dt:1/60,now:i*1000/60,strength,scripted:true});
+    assert.equal(action.x,0);
+    assert(Math.abs(action.y*18-(sign>0?5.5:-8.5)*strength)<1e-5);
+    assert(action.y*18<8.2);
+    assert(Math.abs(action.pose.ParamBodyAngleZ-sign*strength*2.8)<.01);
+    assert(Math.abs(action.pose.ParamEyeBallY)>.6);
+    const done=animate({state:'done',elapsed:500},actions),pitch=done.y;
+    focus(done,{state:'done',dt:.05,now:1800,strength});
+    assert.equal(done.y,pitch);
+  }
+});
+test('slow head strokes require two turns and do not fire during drags',()=>{
+  for(const blocked of [true,false]){
+    const stroke=createStroke();let count=0;
+    for(let i=0;i<=72;i++){
+      if(stroke.sample(.5+.16*Math.cos(i*.145),.21,20*i,!blocked))count++;
+    }
+    assert.equal(count,blocked?0:1);
+  }
+});
+test('transparent holes follow a changing silhouette and out-of-window gaze remains bounded',()=>{
+  const mask=Uint8Array.from([255,0,0,255]);
+  assert(opaque(mask,.2,.3));assert(!opaque(mask,.8,.3));
+  mask[0]=0;assert(!opaque(mask,.2,.3));assert(!opaque(mask,1,1));
+  const gaze=pointAt(-3000,6000,{x:300,y:125,width:110,height:110});
+  assert(!gaze.inside);assert.equal(gaze.x,-1);assert.equal(gaze.y,-1);
+  assert(resolution('lite',208,1.75)>=364);assert(resolution('full',208,1.75)>400);
+});
+test('resizing and crossing the host midpoint leave the character under the pointer',()=>{
+  const frame={left:45,top:42,right:1380,bottom:870};
+  for(const scale of [.6,1,1.5]){
+    const s=locationSettings({scale,bubbleScale:scale,side:'left',anchor:'free',left:-8,bottom:-9,other:'ignored'});
+    assert(!('other'in s));
+    const p=locate(s,frame);
+    const moved=drag(s,frame,p.bounds,810,-55);
+    assert.equal(moved.side,'right');
+    const next=locate(moved,frame);
+    assert(Math.abs((next.bounds.x+next.geometry.girl.x)-(p.bounds.x+p.geometry.girl.x)-810)<1.1);
+    assert(Math.abs(next.bounds.y-p.bounds.y+55)<1.1);
+    assert.equal(locate(moved,{...frame,bottom:frame.bottom+12}).bounds.y,next.bounds.y+12);
+  }
+});
+// A secondary 1366 x 768 screen, with neither origin at zero.
+const wideFrame={left:-1600,top:-90,right:-234,bottom:678};
+const wideScales=[.5,.6,.8,.85,.9,1,1.2,1.5,2];
+function wideBox(s){
+  const {bounds,geometry:{girl:g}}=locate(s,wideFrame,true);
+  const x=bounds.x+g.x,y=bounds.y+g.y;
+  return {bounds,g,x,y,cx:x+g.width/2,cy:y+g.height/2};
+}
+test('full wing tips fit inside the native window and the work area at every edge',()=>{
+  const f=wideFrame,eps=1e-6;
+  for(const scale of wideScales)for(const bubbleScale of [1,scale])for(const side of ['left','right']){
+    const s=locationSettings({scale,bubbleScale,side,anchor:side});
+    const start=wideBox(s);
+    for(const dx of [-4000,4000])for(const dy of [-4000,4000]){
+      const next=drag(s,f,start.bounds,dx,dy,true);
+      const {bounds,g,x,y}=wideBox(next);
+      const label=JSON.stringify({scale,bubbleScale,side,dx,dy,x,y});
+      assert.equal(next.anchor,dx<0?'left':'right',label);
+      assert.equal(next.side,next.anchor,label);
+      assert(Math.abs(g.width-208*scale*1.28)<eps&&g.height===g.width,label);
+      assert(g.x>=0&&g.y>=0&&g.x+g.width<=bounds.width&&g.y+g.height<=bounds.height,label);
+      assert(x>=f.left-eps&&x+g.width<=f.right+eps,label);
+      assert(y>=f.top-eps&&y+g.height<=f.bottom+eps,label);
+      assert(Math.abs(dy<0?y-f.top:f.bottom-y-g.height)<=1+eps,label);
+    }
+  }
+});
+test('full wing tips follow the pointer across both sides and snap only near the edge',()=>{
+  const f=wideFrame,middle=(f.left+f.right)/2;
+  for(const scale of wideScales){
+    let s=locationSettings({scale,bubbleScale:1});
+    for(const side of ['right','left']){
+      const p=wideBox(s),cx=middle+(side==='right'?96:-96),cy=(f.top+f.bottom)/2;
+      s=drag(s,f,p.bounds,cx-p.cx,cy-p.cy,true);
+      assert.equal(s.side,side);assert.equal(s.anchor,'free');
+      const q=wideBox(s);
+      assert(Math.abs(q.cx-cx)<=1.1&&Math.abs(q.cy-cy)<=1.1);
+      for(const gap of [12,24]){
+        const inset=14*scale+q.g.width/2;
+        const target=side==='left'?f.left+inset+gap:f.right-inset-gap;
+        const moved=drag(s,f,q.bounds,target-q.cx,0,true);
+        assert.equal(moved.anchor,gap<18?side:'free');
+        const expected=gap<18?(side==='left'?f.left+inset:f.right-inset):target;
+        assert(Math.abs(wideBox(moved).cx-expected)<=1.1);
+      }
+    }
+  }
+});
+test('full wing tips preserve displayed eye spacing and hit each eye on an off-centre portrait',()=>{
+  const portrait={canvasWidth:1680,canvasHeight:2304,eyeLCenter:[908,553],eyeRCenter:[808,559],head9Axis:{}};
+  const wide=profileFor(portrait,2.25/1.28,true,true);
+  const normal=profileFor(portrait,2.25,true);
+  assert.equal(wide.view.zoom,2.25/1.28);
+  assert(Math.abs(wide.eyeU-.5)<1e-6&&Math.abs(wide.eyeV-.31)<1e-6);
+  for(const scale of wideScales){
+    const s=locationSettings({scale,side:'right',anchor:'right'});
+    const {x,y,g}=wideBox(s);
+    const px=208*scale*2.25/portrait.canvasHeight;
+    assert(Math.abs(wide.width*g.width-normal.width*locate(s,wideFrame).geometry.girl.width)<1e-6);
+    for(const [dx,dy,expected] of [[-50,3,'winkLeft'],[0,0,'cheek'],[50,-3,'winkRight']]){
+      const hit=pointAt(x+g.width/2+dx*px,y+.31*g.height+dy*px,{...g,x,y});
+      assert(hit.inside);
+      assert.equal(region(wide,hit.u,hit.v),expected);
+    }
+  }
+});
+test('only historical defaults migrate, keeping the original free placement',()=>{
+  const previous={scale:.6,bubbleScale:.6,left:312,bottom:-8,side:'left',anchor:'free'};
+  const fresh=initialSettings({},()=>locationSettings(previous));
+  assert.equal(fresh.scale,.85);assert.equal(fresh.bubbleScale,.65);assert.equal(fresh.bubbleFit,'balanced');
+  assert.equal(initialSettings(previous).scale,.85);
+  const prior={...previous,scale:1.2,sizeVersion:2};
+  assert.equal(initialSettings(prior).scale,.85);
+  assert.equal(initialSettings(prior).bubbleScale,.65);
+  assert.equal(initialSettings({...prior,scale:.8}).scale,.8);
+  assert.equal(initialSettings({...prior,sizeVersion:3}).scale,1.2);
+  assert.equal(initialSettings({...previous,sizeVersion:2}).scale,.6);
+  assert.equal(initialSettings({...previous,scale:1.5}).scale,1.5);
+  const v3={...previous,scale:.9,bubbleScale:.9,sizeVersion:3};
+  for(const side of ['left','right'])for(const left of [312,312.55]){
+    const previousPosition={...v3,side,left,right:0};
+    const migrated=initialSettings(previousPosition);
+    assert.equal(migrated.scale,.85);assert.equal(migrated.bubbleScale,.65);
+    assert.equal(migrated.anchor,v3.anchor);assert.equal(migrated.side,side);
+    const before=wideBox(previousPosition),after=wideBox(migrated);
+    assert(Math.abs(after.cx-before.cx)<1);
+    assert(Math.abs(after.y+after.g.height-before.y-before.g.height)<1);
+  }
+  assert.equal(initialSettings({...v3,sizeVersion:4}).scale,.9);
+  assert.equal(initialSettings({...v3,scale:1.05}).scale,1.05);
+  const back=resized(fresh,.6);
+  for(const key of ['left','bottom'])assert(Math.abs(back[key]-previous[key])<.0001);
+  for(const mode of Object.values(budgets))assert(mode.active>30&&mode.idle>30);
+});
+test('explicit bubble fits survive migration and replace the legacy link flag',()=>{
+  const v3={scale:.9,bubbleScale:.8,sizeVersion:3};
+  for(const [settings,fit,bubbleScale] of [
+    [{linkBubble:false},'manual',.8],
+    [{linkBubble:true},'equal',.9],
+    [{bubbleFit:'manual'},'manual',.8],
+    [{bubbleFit:'balanced',linkBubble:true},'balanced',.7],
+    [{bubbleFit:'equal',linkBubble:false},'equal',.9]
+  ]){
+    const migrated=initialSettings({...v3,...settings});
+    assert.equal(migrated.scale,.9);assert.equal(migrated.bubbleFit,fit);
+    assert.equal(migrated.bubbleScale,bubbleScale);
+    assert(!Object.hasOwn(migrated,'linkBubble'));
+    assert.deepEqual(initialSettings({...migrated,sizeVersion:4}),migrated);
+  }
+});
+test('Astra blended pose keeps pitch clear of 8.2 degrees even with a music or completion accent',()=>{
+  const {actions}=profileFor(rig,2.25,true);
+  let last=-Infinity;
+  for(let j=0;j<=100;j++){
+    const y=j/100;
+    const p=animate({x:1,y},actions);
+    assert(p.y>=last&&p.y*18<8.2);last=p.y;assert.equal(p.gaze,y);
+  }
+  const peak=animate({x:-1,y:1,pulse:1,state:'done',elapsed:640},actions);
+  assert(peak.y*18<8.2&&peak.gaze>.9&&peak.pose.ParamMouthForm>.7);
+  assert.equal(animate({y:1},profileFor(rig,1).actions).y,1);
+});
+test('one deformer per part, combining the old group and part grids at rest positions',()=>{
+  const ctrl=x=>({dx:Array(16).fill(x),dy:Array(16).fill(0)});
+  const bounds={x:0,y:0,w:80,h:80};
+  const source={parts:['skin','eyes'].map(id=>({id,bounds,group:'face',meshCols:52,meshRows:52})),
+    head9Axis:{parts:{skin:{up:ctrl(2)},eyes:{up:ctrl(4)}},groups:{face:{bounds,exclude:['eyes'],up:ctrl(3)}}}};
+  const model=adaptRig(source),[skin,eyes]=model.head9Axis.deformers;
+  assert(skin.up.dx.every(x=>Math.abs(x-5)<1e-5));
+  assert(eyes.up.dx.every(x=>Math.abs(x-4)<1e-5));
+  assert.equal(adaptRig(model),model);
+  assert.equal(source.head9Axis.parts.skin.up.dx[0],2);
+  assert(desktopMesh(source,'lite').parts[0].meshCols<52);
+  assert.equal(source.parts[0].meshCols,52);
+  assert.throws(()=>adaptRig({...source,head9Axis:{parts:{skin:{up:{dx:[0]}}}}}));
+});
+test('upstream bubble advances through quota and local quote then times out',()=>{
+  let now=0;
+  const scene=new Scene({settings:{bubbleTapAdvance:true},quote:()=> 'hello',now:()=>now});
+  scene.characterClick();assert.equal(scene.mode,'quota');now=3200;scene.tick();assert.equal(scene.resetTimeMode,'fixed');
+  scene.bubbleClick();assert.equal(scene.text,'hello');scene.bubbleClick();assert(scene.collapsed);
+  scene.characterClick();now+=6600;scene.tick();assert(scene.collapsed);
+});

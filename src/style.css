@@ -1,0 +1,118 @@
+*{box-sizing:border-box}
+body{margin:0;background:transparent;overflow:hidden;color:#432e58;font:15px "Microsoft YaHei UI",sans-serif;user-select:none}
+#pet{position:absolute;cursor:grab;touch-action:none}
+#pet:active{cursor:grabbing}
+/* Adapted from GPT-Niang Windows JS widget.css. MIT, see ../lib/LICENSE. */
+#card{position:absolute;width:262px;height:172px;transform-origin:0 0;pointer-events:none;color:#745a98}
+#cloud,#cloud svg{position:absolute;inset:0}
+#cloud path{pointer-events:visiblePainted;cursor:pointer}
+.flip svg{transform:scaleX(-1)}
+#scene {
+  position: absolute;
+  left: 39px;
+  top: 20px;
+  width: 184px;
+  height: 115px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+#quota {
+  width: 184px;
+}
+#header-row {
+  height: 16px;
+  position: relative;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: #7d6b91;
+}
+#headline {
+  display: block;
+  max-width: 136px;
+  margin: auto;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+button {
+  border: 0;
+  background: transparent;
+  color: #79659a;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+button:hover {
+  background: #ede7f6;
+}
+#refresh {
+  position: absolute;
+  right: 8px;
+  top: 0;
+  width: 20px;
+  height: 16px;
+  font-size: 12px;
+  pointer-events: auto;
+}
+.quota-row {
+  margin-top: 1px;
+}
+.quota-row + .quota-row {
+  margin-top: 4px;
+}
+.row-top {
+  height: 25px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.row-label {
+  font-size: 13px;
+  color: #76638d;
+}
+.row-left {
+  font:
+    700 24px/25px "Segoe UI",
+    sans-serif;
+}
+.track {
+  height: 4px;
+  background: #eae4f3;
+  border-radius: 2px;
+  margin-top: 1px;
+  overflow: hidden;
+}
+.bar {
+  height: 100%;
+  border-radius: 2px;
+}
+.reset {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 15px;
+  color: #7d6b91;
+}
+.tail {
+  display: block;
+  border: 4px solid #745a98;
+  background: #fff;
+  border-radius: 50%;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+#scene{pointer-events:auto;cursor:pointer}
+#saying{font:700 20px/1.23 'Microsoft YaHei UI',sans-serif;text-align:center;overflow-wrap:anywhere;max-height:134px;text-wrap:balance;flex:none}
+#rows{font-size:13px}
+.tail{position:absolute;pointer-events:auto;cursor:pointer}
+#far{width:21px;height:16px;top:176px;left:172px}
+#near{width:14px;height:12px;top:198px;left:193px;border-width:4px}
+.flip #far{left:69px}
+.flip #near{left:55px}
+.below .tail,[hidden]{display:none!important}

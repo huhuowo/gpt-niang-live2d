@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>龙娘 · 实时挂件实验版</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="pet"></canvas>
+<!-- Bubble shape from GPT-Niang windows-js/ui/index.html. MIT, see ../lib/LICENSE. -->
+<section id="card" aria-label="点气泡看短句，再点收起" hidden>
+  <i id="near" class="tail"></i><i id="far" class="tail"></i>
+  <div id="cloud">
+    <svg width="262" height="172" viewBox="24 2 262 172"><path
+                id="bubble-shape"
+                fill="white"
+                stroke="#745A98"
+                stroke-width="4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M 27,85 A 128,79 0 1 1 283,85 A 128,79 0 0 1 196,160 A 20,10 0 0 1 161,164 A 128,79 0 0 1 27,85 Z"
+              /></svg>
+    <div id="scene">
+      <div id="quota">
+        <div id="header-row"><span id="headline"></span><button aria-label="立即刷新额度" id="refresh">↻</button></div>
+        <div id="rows"></div>
+      </div>
+      <div id="saying" hidden></div>
+    </div>
+  </div>
+</section>
+<template id="row">
+  <div class="row-top"><span class="row-label"></span><span class="row-left"></span></div>
+  <div class="track"><div class="bar"></div></div>
+  <div class="reset"></div>
+</template>
+<script type="module" src="./widget.mjs"></script>
+</body></html>

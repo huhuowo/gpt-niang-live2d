@@ -1,0 +1,68 @@
+// Adapt a rig's coordinate system and expressive range to the widget's actions.
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const point=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
+export function profileFor(rig,zoom,astra=false,wide=false){
+  const {eyeLCenter:l,eyeRCenter:r,canvasWidth:w,canvasHeight:h}=rig;
+  const unit=Math.max(w,h),z=zoom??1;
+  const eyes=point(l)&&point(r)&&Math.abs(l[0]-r[0])>0;
+  const eyeX=eyes?(l[0]+r[0])/2:w/2,eyeY=eyes?(l[1]+r[1])/2:h*.34;
+  const panY=z===1?0:clamp(2*((eyeY-h/2)*z/unit+(wide?.19:.13)),-1.65,1.65);
+  const panX=z===1?0:clamp(-2*(eyeX-w/2)*z/unit,-1.4,1.4);
+  const width=eyes?clamp(Math.abs(l[0]-r[0])*z/unit,.045,.24):.11;
+  const eyeU=.5+(eyeX-w/2)*z/unit+panX/2,eyeV=.5+(eyeY-h/2)*z/unit-panY/2;
+  const nine=!!rig.head9Axis;
+  return {view:{zoom:z,panX,panY},eyeU,eyeV,width,w,h,unit,
+    actions:{astra,lookDown:nine?-.93:-.62,lookUp:nine?.69:.5,tilt:nine?12:8}};
+}
+// Preserve pixel scale when cropping the bottom of the viewport.
+export function trimmedView(view,ratio){
+  if(ratio===1)return view;
+  return {...view,zoom:view.zoom/ratio,panY:(view.panY+ratio-1)/ratio};
+}
+export function region(profile,u,v){
+  const {eyeU,eyeV,width}=profile;
+  if(v<eyeV-width*.56)return 'pat';
+  if(Math.abs(u-eyeU)<width*1.32&&v<=eyeV+1.06*width){
+    if(Math.abs(u-eyeU)<.155*width)return 'cheek';
+    return u<eyeU?'winkLeft':'winkRight';
+  }
+  return 'wave';
+}
+// Match pixels on the drawn face, including while leaning. The iris moves
+// inside the eye, so anchor to the whites, never to the moving pupil.
+export function onScreen(renderer,profile){
+  const {w,h,unit,view}=profile;
+  function middle(id){
+    const points=renderer.getPartPositions(id)?.deformed;
+    if(!points?.length)return;
+    let x=0,y=0;
+    for(let j=0;j<points.length;j+=2){x+=points[j];y+=points[j+1];}
+    return [x*2/points.length,y*2/points.length];
+  }
+  const a=middle('eye_R_sclera'),b=middle('eye_L_sclera');
+  if(!a||!b)return profile;
+  const k=view.zoom/unit;
+  return {...profile,eyeU:.5+((a[0]+b[0])/2-w/2)*k+view.panX/2,
+    eyeV:.5+((a[1]+b[1])/2-h/2)*k-view.panY/2,width:Math.hypot(b[0]-a[0],b[1]-a[1])*k};
+}
+export function proportions(renderer){
+  // Sample fixed rest landmarks, independent of pupil travel, lid visibility and blink.
+  function nearest(id,rx,ry){
+    const part=renderer.getPartPositions(id);
+    if(!part)return null;
+    const {base,deformed:d}=part;
+    let k=0,best=Infinity;
+    for(let i=0;i<base.length;i+=2){
+      const v=(base[i]-rx)**2+(base[i+1]-ry)**2;
+      if(v<best){best=v;k=i;}
+    }
+    return [d[k],d[k+1]];
+  }
+  const a=nearest('eye_R_sclera',814,561),b=nearest('eye_L_sclera',914,555);
+  const nose=nearest('nose_tip',865,594),mouth=nearest('mouth_closed',865,622);
+  const chin=nearest('face_base',865,666),c=nearest('face_base',781,590),d=nearest('face_base',949,590);
+  if(![a,b,nose,mouth,chin,c,d].every(Boolean))return null;
+  const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  const dist=(p,q)=>+Math.hypot(p[0]-q[0],p[1]-q[1]).toFixed(3);
+  return {eyeSpan:dist(a,b),nose:dist(mid,nose),mouth:dist(mid,mouth),chin:dist(mid,chin),width:dist(c,d)};
+}

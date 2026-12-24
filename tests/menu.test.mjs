@@ -1,0 +1,193 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { widgetMenu } from '../src/menu.mjs';
+
+function fixture({ s, ...overrides } = {}) {
+  const calls = [];
+  const menu = widgetMenu({
+    s: Object.freeze({ scale: .85, bubbleScale: .65, bubbleFit: 'balanced', frameLimit: 60, followHost: true,
+      mode: 'lite', soundOn: true, autoQuoteIntervalSeconds: 60, followMouse: true, ...s }),
+    who: '演示角色', credit: '测试署名', manualHide: false,
+    scene: { collapsed: true, mode: 'quota' }, view: { wide: false, zoom: 2.25 },
+    isAstra: true, music: false, clicksAvailable: true, legacyAvailable: true,
+    command: (name, value) => calls.push([name, value]), ...overrides,
+  });
+  function find(...path) {
+    let item = { submenu: menu };
+    for (const label of path) {
+      item = item.submenu.find(node => node.label === label);
+      assert.ok(item, label);
+    }
+    return item;
+  }
+  return { menu, calls, find };
+}
+
+test('quota, refresh and quote stay first, with collapse available only on the open quota', () => {
+  for (const [collapsed, mode, label] of [
+    [true, 'quota', '查看额度'], [false, 'quota', '收起额度'],
+    [false, 'quote', '查看额度'], [false, 'completion', '查看额度'],
+  ]) {
+    const { menu, calls } = fixture({ scene: { collapsed, mode } });
+    assert.deepEqual(menu.slice(0, 3).map(x => x.label), [label, '刷新额度', '换一句台词']);
+    assert.equal(calls.length, 0);
+    for (const item of menu.slice(0, 3)) item.click();
+    assert.deepEqual(calls.map(([name]) => name), ['quota', 'refresh', 'quote']);
+  }
+});
+
+test('the shared size presets mark only the recommended 85% character and 65% bubble', () => {
+  const { find, calls } = fixture();
+  for (const [label, key, recommended] of [
+    ['人物大小', 'scale', '85% · 默认'], ['气泡大小', 'bubbleScale', '65% · 默认'],
+  ]) {
+    const { submenu } = find('外观设置', label);
+    assert.deepEqual(submenu.filter(x => x.checked).map(x => x.label), [recommended]);
+    assert.deepEqual(submenu.filter(x => x.label.includes('默认')).map(x => x.label), [recommended]);
+    for (const item of submenu) item.click();
+    assert.deepEqual(calls.splice(0), [.6, .65, .8, .85, .9, 1, 1.2, 1.4, 1.6, 1.8, 2]
+      .map(value => ['set', { key, value }]));
+  }
+  find('外观设置', '恢复推荐比例').click();
+  assert.deepEqual(calls, [['defaults', undefined]]);
+});
+
+test('bubble fitting selects exactly one of recommended, equal or manual', () => {
+  const modes = ['balanced', 'equal', 'manual'];
+  for (const bubbleFit of modes) {
+    const { find, calls } = fixture({ s: { bubbleFit } });
+    const { submenu } = find('外观设置', '气泡缩放方式');
+    assert.ok(submenu.every(item => item.type === 'radio'));
+    assert.deepEqual(submenu.map(item => item.checked), modes.map(value => value === bubbleFit));
+    assert.match(submenu[0].label, /85%.*65%/);
+    assert.match(submenu[1].label, /1:1/);
+    for (const item of submenu) item.click();
+    assert.deepEqual(calls, modes.map(value => ['set', { key: 'bubbleFit', value }]));
+  }
+});
+
+test('quality and numeric frame limits form separate native radio groups', () => {
+  for (const frameLimit of [50, 60]) {
+    const { find, calls } = fixture({ s: { frameLimit, mode: 'full' } });
+    const { submenu } = find('外观设置', '画质与帧率');
+    assert.deepEqual(submenu.map(item => item.type),
+      ['radio', 'radio', 'separator', 'radio', 'radio', 'separator', 'checkbox', 'checkbox', 'checkbox']);
+    assert.deepEqual(submenu.filter(item => item.type === 'radio').map(item => item.checked),
+      [false, true, frameLimit === 50, frameLimit === 60]);
+    assert.equal(submenu[8].checked,true);
+    submenu[3].click();
+    submenu[4].click();
+    assert.deepEqual(calls, [50, 60].map(value => ['set', { key: 'frameLimit', value }]));
+  }
+});
+
+test('custom settings do not mark an unrelated preset', () => {
+  const { find } = fixture({ s: { scale: .7, bubbleScale: 1.15, autoQuoteIntervalSeconds: 85 },
+    view: { wide: true, zoom: 2.25 / 1.28 } });
+  for (const [group, expected] of [
+    [find('外观设置', '人物大小'), '70% · 当前'], [find('外观设置', '气泡大小'), '115% · 当前'],
+    [find('自动语录'), '85 秒 · 当前'],
+  ]) {
+    const checked = group.submenu.filter(item => item.checked);
+    assert.equal(checked.length, 1);
+    assert.equal(checked[0].label, expected);
+    assert.equal(checked[0].enabled, false);
+  }
+});
+
+test('one framing group includes the selectable default even with a custom lens', () => {
+  const values = [0, 1, 1.94, 2.25, 2.6];
+  for (const selected of values) {
+    const base = selected || 2.25 / 1.28;
+    const { find, calls } = fixture({ view: { wide: selected === 0, base, zoom: base * 1.12 } });
+    assert.ok(!find('外观设置').submenu.some(x => x.label === '完整翼尖'));
+    const { submenu } = find('外观设置', '取景');
+    assert.deepEqual(submenu.map(x => x.label), ['默认 · 完整双翼', '整个模型', '半身', '近景', '特写']);
+    assert.deepEqual(submenu.map(x => x.checked), values.map(x => x === selected));
+    assert.ok(submenu.every(x => x.type === 'radio' && x.enabled !== false));
+    submenu.forEach(x => x.click());
+    assert.deepEqual(calls, values.map(value => ['set', { key: 'zoom', value }]));
+  }
+});
+
+test('wing motion and its preview follow framing without changing it', () => {
+  for (const wide of [true, false]) for (const wingMotion of [true, false]) {
+    const { find, calls } = fixture({ s: { wingMotion }, view: { wide, zoom: 2.25 } });
+    const toggle = find('Live2D 互动', '翅膀动作');
+    assert.equal(toggle.enabled, wide);
+    assert.equal(toggle.checked, wingMotion);
+    assert.equal(find('Live2D 互动', '动作预览').submenu.some(x => x.label === '展开翅膀'), wide && wingMotion);
+    if (wide) {
+      toggle.click();
+      assert.deepEqual(calls, [['set', { key: 'wingMotion', value: !wingMotion }]]);
+    }
+  }
+});
+
+test('deep saver takes precedence without changing the stored adaptive preference', () => {
+  for (const saver of [false, true]) for (const adaptive of [false, true]) {
+    const { find, calls } = fixture({ s: { saver, adaptive } });
+    const options = find('外观设置', '画质与帧率').submenu;
+    const auto = options.find(x => x.label?.startsWith('自适应帧率'));
+    assert.equal(auto.checked, adaptive);
+    assert.equal(auto.enabled, !saver);
+    options.find(x => x.label?.startsWith('深度节能')).click();
+    assert.deepEqual(calls, [['set', { key: 'saver', value: !saver }]]);
+  }
+});
+
+test('changing click volume does not unmute or change render mode',()=>{
+  const {find,calls}=fixture({s:{soundOn:false,soundVolume:.4}});
+  assert(!find('声音与点击').submenu.some(x=>x.type==='radio'));
+  assert.equal(find('声音与点击','点击音效').checked,false);
+  assert.equal(find('声音与点击','音量','40%').checked,true);
+  find('声音与点击','音量','60%').click();
+  find('Live2D 互动','跟随幅度','0% · 只动眼睛').click();
+  assert.deepEqual(calls,[['set',{key:'soundVolume',value:.6}],['set',{key:'followStrength',value:0}]]);
+});
+
+test('runtime availability controls sound, legacy position, wing options and tray visibility', () => {
+  const { find, calls } = fixture({
+    clicksAvailable: false, legacyAvailable: false, manualHide: true, isAstra: false, music: true,
+  });
+  const sound = find('声音与点击', '点击音效');
+  assert.equal(sound.enabled, false);
+  assert.equal(sound.checked, false);
+  assert.equal(find('显示与位置', '沿用旧挂件位置和大小（只读）').enabled, false);
+  assert.ok(!find('外观设置').submenu.some(x => x.label === '完整翼尖'));
+  assert.equal(find('外观设置', '取景').submenu.length, 4);
+  assert.ok(!find('Live2D 互动').submenu.some(x => ['陪伴动作', '看向额度', '翅膀动作'].includes(x.label)));
+  assert.ok(!find('Live2D 互动', '动作预览').submenu.some(x => ['等待确认', '忙完伸懒腰', '悄悄打招呼', '展开翅膀'].includes(x.label)));
+  find('声音与点击', '随播放音量律动（仅本次）').click();
+  find('显示挂件').click();
+  assert.deepEqual(calls, [['set', { key: 'music', value: false }], ['hide', undefined]]);
+});
+
+test('all actions and setting keys dispatch through command without Electron', () => {
+  const { menu, calls } = fixture({ view: { wide: true, zoom: 2.25 / 1.28 } });
+  function walk(items) {
+    for (const item of items) {
+      if (item.submenu) walk(item.submenu);
+      else if (item.enabled !== false && item.type !== 'separator') item.click();
+    }
+  }
+  walk(menu);
+  assert.deepEqual(new Set(calls.map(([name]) => name)), new Set([
+    'quota', 'refresh', 'quote', 'set', 'choose', 'legacy', 'corner', 'preview',
+    'hooks', 'panel', 'about', 'hide', 'quit', 'defaults',
+  ]));
+  const values = name => calls.filter(([key]) => key === name).map(([, value]) => value);
+  assert.deepEqual(values('choose'), [false, true]);
+  assert.deepEqual(values('preview'), ['thinking', 'done', 'waiting', 'stretch', 'invite', 'sleep', 'idle', 'wings', 'stars', 'winkLeft', 'winkRight', 'rub']);
+  const settings = values('set');
+  assert.deepEqual(new Set(settings.map(v => v.key)), new Set([
+    'mode', 'adaptive', 'companion', 'wingMotion', 'quotaLook', 'followHost', 'music', 'saver', 'preferDiscrete', 'scale', 'bubbleScale', 'bubbleFit', 'frameLimit',
+    'followMouse', 'followStrength', 'naps', 'soundOn', 'soundVolume', 'autoQuoteEnabled', 'bubbleTapAdvance', 'autoQuoteIntervalSeconds', 'autoStart', 'zoom',
+  ]));
+  const options = key => settings.filter(v => v.key === key).map(v => v.value);
+  assert.deepEqual(options('autoQuoteIntervalSeconds'), [60, 300, 900]);
+  assert.deepEqual(options('zoom'), [0, 1, 1.94, 2.25, 2.6]);
+  assert.deepEqual(options('mode'), ['lite', 'full']);
+  assert.deepEqual(options('followHost'), [true, false]);
+  assert.deepEqual(options('bubbleTapAdvance'), [true]);
+});

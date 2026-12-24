@@ -1,0 +1,100 @@
+// Adapted from GPT-Niang windows-js/ui/widget.mjs. MIT, see ../lib/LICENSE.
+// The same card accepts a quote, completion or a formatQuota result. No player dependency.
+export function createBubble(send){
+  const get=id=>document.getElementById(id);
+  const card=get('card'),quota=get('quota'),quote=get('saying'),rows=get('rows');
+  const svg=card.querySelector('svg'),shape=svg.querySelector('path');
+  const polygon=new Path2D(shape.getAttribute('d'));
+  const ctx=document.createElement('canvas').getContext('2d');
+  // A transparent corner must let the application behind the bubble receive the click.
+  const outline=new Uint8Array(131*86);
+  for(let j=0;j<86;j++)for(let i=0;i<131;i++){
+    outline[131*j+i]=+ctx.isPointInPath(polygon,25+i*2,3+j*2);
+  }
+  let box,mode,revision,hideTimer,switchTimer;
+  const scene=get('scene');
+  function animate(el,from,to,delay,duration,scale=false){
+    el.getAnimations().forEach(a=>a.cancel());
+    const frame=opacity=>scale?{opacity,scale:.7+.3*opacity}:{opacity};
+    el.animate([frame(from),frame(to)],{delay,duration,fill:'both',easing:'cubic-bezier(.25,.1,.25,1)'});
+  }
+  function transition(open){
+    for(const [id,delay,closeDelay] of [['near',0,300],['far',130,200],['cloud',260,100]]){
+      animate(get(id),+!open,+open,open?delay:closeDelay,open?200:180,true);
+    }
+    animate(scene,+!open,+open,open?360:0,160);
+  }
+  function place(geometry){
+    box=geometry;
+    if(card.hidden||!box)return;
+    const {x,y,scale,flip,below}=box;
+    Object.assign(card.style,{left:x+'px',top:y+'px',transform:'scale('+scale+')'});
+    card.classList.toggle('flip',flip);card.classList.toggle('below',below);
+    for(const [i,d] of box.dots.entries()){
+      const el=get(i?'far':'near');
+      Object.assign(el.style,{left:(d.cx-d.rx-x)/scale+'px',top:(d.cy-d.ry-y)/scale+'px',
+        width:(2*d.rx/scale)+'px',height:(2*d.ry/scale)+'px'});
+    }
+    if(mode)send('card',{x,y,width:262*scale,height:172*scale,flip,outline,dots:box.dots});
+  }
+  function paint(data){
+    const isQuota=data.mode==='quota';
+    quota.hidden=!isQuota;quote.hidden=isQuota;
+    if(!isQuota){
+      const fit=data.layout;
+      quote.textContent=fit?.display??data.text;card.setAttribute('aria-label',data.text);
+      const width=fit?.width??204;
+      Object.assign(scene.style,{left:(131-width/2)+'px',top:'16px',width:width+'px',height:'134px'});
+      Object.assign(quote.style,{width:width+'px',whiteSpace:fit?'pre':'pre-line',
+        transform:'translate('+((fit?.dx||0)*.87)+'px,'+(fit?.dy||0)+'px)'});
+      // Keep the original breaks, with breathing room around short bold lines.
+      const preferred=fit?Math.min(25,Math.round(fit.size*.87)):24;
+      for(let size=preferred;size>=6;size--){
+        quote.style.fontSize=size+'px';
+        if(fit||(quote.scrollHeight<=110&&quote.scrollWidth<=width))break;
+      }
+    }else{
+      scene.removeAttribute('style');
+      card.setAttribute('aria-label',data.tooltip||data.status||'');
+      get('headline').setAttribute('aria-description',data.headerTooltip||'');
+      get('headline').textContent=data.header;
+      rows.replaceChildren();
+      for(const r of data.rows.filter(row=>row.visible)){
+        const line=document.createElement('div');
+        line.className='quota-row';
+        line.append(get('row').content.cloneNode(true));
+        line.querySelector('.row-label').textContent=r.label;
+        const value=line.querySelector('.row-left');
+        value.textContent=r.leftText;value.style.color=r.valueColor;
+        const bar=line.querySelector('.bar');
+        bar.style.width=r.bar+'%';bar.style.background=r.barColor;
+        const reset=line.querySelector('.reset');
+        reset.textContent=r.resetText;reset.setAttribute('aria-description',r.tooltip||'');
+        rows.append(line);
+      }
+      if(!rows.childElementCount)rows.textContent=data.status;
+    }
+  }
+  function show(data){
+    clearTimeout(hideTimer);
+    if(!data){
+      clearTimeout(switchTimer);switchTimer=null;mode=null;send('card',null);
+      if(card.hidden)return;
+      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;},510);
+      return;
+    }
+    const opening=!mode,changing=mode!==data.mode||switchTimer||
+      (mode==='quote'&&data.revision!==revision);
+    revision=data.revision;
+    mode=data.mode;card.hidden=false;place(box);
+    clearTimeout(switchTimer);switchTimer=null;
+    if(opening){paint(data);transition(true);}
+    else if(changing){
+      animate(scene,1,0,0,120);
+      switchTimer=setTimeout(()=>{switchTimer=null;paint(data);animate(scene,0,1,0,160);},120);
+    }else paint(data);
+    return opening?360:changing?120:0;
+  }
+  card.onclick=e=>send(e.target.closest('#refresh')?'refresh':'next');
+  return {place,show};
+}

@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {features,panelState,validOption,createRate} from '../src/settings.mjs';
+import {pacing} from '../src/pacing.mjs';
+import {createAttention} from '../src/attention.mjs';
+import {trimmedView} from '../src/character.mjs';
+import {locate,locationSettings} from '../src/position.mjs';
+
+test('panel data contains only typed options, never model or account data',()=>{
+  const options={...features({rub:false,followMouse:false}),model:'private',sensitive:42,mode:'lite',scale:1.2,followHost:true};
+  const state=panelState(options,{astra:true,music:false,loading:false});
+  assert(!('model' in state||'sensitive' in state));
+  assert(state.stars&&!state.rub&&!state.followMouse&&!state.saver);
+  assert.equal(state.zoom,0);
+  assert(!('wings' in state));
+  for(const [k,v] of Object.entries(state)){
+    if(k!=='astra'&&k!=='loading'&&k!=='whole')assert(validOption(k,v),k);
+  }
+  for(const pair of [['music',1],['mode','bad'],['scale',Infinity],['scale',.3],['model','file'],['__proto__',true],['astra',true]])
+    assert(!validOption(...pair));
+  assert.equal(panelState({...options,zoom:1},{astra:true}).whole,true);
+  assert.equal(panelState(options,{astra:false}).zoom,1);
+});
+test('framing is numeric and independent from the four default-enabled features',()=>{
+  assert(!validOption('wings',true));
+  assert(!('wings' in features({wings:true})));
+  for(const zoom of [0,1,1.94,2.25,2.6]){
+    assert(validOption('zoom',zoom));
+    const state=panelState({zoom:zoom||undefined,wingMotion:false},{astra:true});
+    assert.equal(state.zoom,zoom);
+    assert.equal(state.whole,zoom===1);
+    assert.equal(state.wingMotion,false);
+  }
+  for(const zoom of ['0','1.94',2,1.95,Infinity,null,undefined,false])assert(!validOption('zoom',zoom));
+  for(const key of ['adaptive','companion','quotaLook','wingMotion']){
+    assert.equal(features()[key],true);
+    assert.equal(features({[key]:false})[key],false);
+    assert(validOption(key,false)&&validOption(key,true)&&!validOption(key,1));
+  }
+});
+test('the panel sends numeric zoom commands and preserves disabled preferences',async t=>{
+  const html=readFileSync(new URL('../src/panel.html',import.meta.url),'utf8');
+  assert.doesNotMatch(html,/\stitle=|id="wings"/);
+  const nodes={},fields=[],calls=[];
+  for(const [,tag,id,attrs] of html.matchAll(/<(\w+)\b[^>]*?\bid="([^"]+)"([^>]*)>/g)){
+    assert(!nodes[id]);
+    nodes[id]={
+      id,type:attrs.match(/type="(\w+)"/)?.[1]??tag,
+      get valueAsNumber(){return Number(this.value);},
+      setAttribute(){},addEventListener(name,fn){this[name]=fn;},
+    };
+    if(tag==='input'||tag==='select')fields.push(nodes[id]);
+  }
+  nodes.controls.querySelectorAll=()=>fields;
+  const previous={window:globalThis.window,document:globalThis.document};
+  t.after(()=>Object.assign(globalThis,previous));
+  let notify;
+  const prefs={mode:'lite',scale:.85,followHost:true};
+  const read=(astra=true)=>panelState(prefs,{astra,music:false,loading:false});
+  globalThis.document={getElementById:id=>nodes[id]};
+  globalThis.window={settings:{
+    read:async()=>read(),onStats(){},onChange(fn){notify=fn;},
+    async set(key,value){
+      calls.push([key,value]);
+      prefs[key]=key==='zoom'&&value===0?undefined:value;
+      return read();
+    },
+  }};
+  await import('../src/panel.mjs');
+  assert.equal(nodes.zoom.value,'0');
+  assert.equal(nodes.wingMotion.disabled,false);
+  for(const value of [1,1.94,2.25,2.6,0]){
+    nodes.zoom.value=String(value);
+    await nodes.zoom.change();
+    assert.deepEqual(calls.pop(),['zoom',value]);
+    assert.equal(nodes.trim.disabled,value===1);
+    assert.equal(nodes.lens.disabled,value===1);
+    assert.equal(nodes.wingMotion.disabled,value!==0);
+    assert.equal(nodes.wingMotion.checked,true);
+  }
+  nodes.saver.checked=true;
+  await nodes.saver.change();
+  assert.deepEqual(calls.pop(),['saver',true]);
+  assert(nodes.adaptive.disabled&&nodes.adaptive.checked);
+  nodes.adaptive.checked=false;
+  await nodes.adaptive.change();
+  assert.equal(calls.length,0);
+  assert(nodes.adaptive.checked);
+  notify(read(false));
+  assert.equal(nodes.zoom.value,'1');
+  for(const id of ['zoomWide','wingMotion','companion','quotaLook','naps','reactions','glances','followStrength','lens','trim']){
+    assert.equal(nodes[id].disabled,true,id);
+  }
+});
+test('bottom trim preserves scale and the lower anchor in both portrait frames',()=>{
+  const s=locationSettings({scale:1.2});
+  const frame={left:0,top:0,right:1440,bottom:900};
+  const girl=(trim,wide)=>locate({...s,trim},frame,wide).geometry.girl;
+  const full=girl(0,true);
+  assert.equal(features().trim,3);
+  assert.equal(features().followStrength,1);
+  for(const n of [0,.55,1.2])assert.equal(features({followStrength:n}).followStrength,n);
+  for(const n of [-.1,1.3,'1',Infinity,null])assert(!validOption('followStrength',n));
+  assert.equal(features().lens,1);
+  assert(validOption('lens',.75)&&validOption('lens',1.3));
+  for(const value of [null,.7,1.31,'1',NaN])assert(!validOption('lens',value));
+  for(const trim of [-1,'6',null,.4,51,Infinity])assert(!validOption('trim',trim));
+  for(let trim=0;trim<=50;trim++){
+    const g=girl(trim,true),r=g.height/g.width;
+    const close=girl(trim,false),baseClose=girl(0,false);
+    assert.equal(close.width,baseClose.width);
+    assert(Math.abs(baseClose.y+baseClose.height-close.y-close.height)<1e-8);
+    assert(Math.abs(full.y+full.height-g.y-g.height)<1e-8);
+    assert.equal(g.width,full.width);
+    const base={zoom:1.7578125,panY:-.53,panX:.005};
+    const converted=trimmedView(base,r);
+    for(const y of [-.29,-.26,0,.095]){
+      const at=(v,h)=>h*(.5+y*v.zoom-v.panY/2);
+      assert(Math.abs(at(converted,g.height)-at(base,full.height))<1e-8);
+    }
+  }
+});
+test('the lowest 1% comes from mean frame time, not average FPS',()=>{
+  assert.equal(pacing([]).low,null);
+  const frames=[...new Array(198).fill(16),30,70];
+  const sample=pacing(frames);
+  assert.equal(sample.low,20);assert.equal(sample.p99,16);
+  assert.equal(sample.maxMs,70);assert.equal(sample.slow,1);
+  assert.equal(features().frameLimit,60);
+  assert.equal(features({frameLimit:50}).frameLimit,50);
+  assert.equal(features({frameLimit:900}).frameLimit,60);
+  assert(!validOption('frameLimit','60')&&!validOption('frameLimit',90));
+  for(const k of ['manual','balanced','equal'])assert(validOption('bubbleFit',k));
+  assert(!validOption('bubbleFit',false));
+});
+test('meter reports drawn frames per elapsed second and resets across reload',()=>{
+  const rate=createRate();
+  assert.equal(rate(125,450),null);
+  assert.equal(rate(185,1950),40);
+  assert.equal(rate(185,2950),0);
+  assert.equal(rate(12,240),null);
+});
+test('disabling spontaneous glances prevents new random draws without disabling gaze',()=>{
+  const focus=createAttention(()=>{throw Error('glances should be asleep');});
+  const frame=now=>focus({pose:{},gazeX:.5,gaze:0},{now,dt:.04,state:'idle',glances:false});
+  assert(frame(100).pose.ParamEyeBallX>0);
+  frame(18000);frame(38000);
+});

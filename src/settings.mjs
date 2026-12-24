@@ -1,0 +1,31 @@
+// Only copy public controls across the panel boundary. Never expose paths or account data.
+const toggles=['stars','rub','touch','glances','reactions','signals','followMouse','naps','companion','adaptive','wingMotion','quotaLook'];
+export function features(raw={}){
+  const values=Object.fromEntries(toggles.map(k=>[k,raw[k]!==false]));
+  return {...values,followStrength:validOption('followStrength',raw.followStrength)?raw.followStrength:1,lens:validOption('lens',raw.lens)?raw.lens:1,saver:raw.saver===true,trim:validOption('trim',raw.trim)?raw.trim:3,frameLimit:raw.frameLimit===50?50:60};
+}
+export function wingRoom({lens=1,trim=3}){return lens<=1&&trim<=6;}
+export function panelState(s,{music,loading,astra}){
+  return {...features(s),mode:s.mode,scale:s.scale,followHost:s.followHost,autoStart:s.autoStart!==false,
+    bubbleScale:s.bubbleScale??s.scale,bubbleFit:s.bubbleFit??'balanced',
+    whole:s.zoom===1,zoom:s.zoom??(astra?0:1),music,loading,astra};
+}
+export function validOption(key,value){
+  if(key==='zoom')return [0,1,1.94,2.25,2.6].includes(value);
+  if(key==='bubbleFit')return ['balanced','equal','manual'].includes(value);
+  if(key==='frameLimit')return value===50||value===60;
+  if(key==='followStrength')return Number.isFinite(value)&&value>=0&&value<=1.2;
+  if(key==='trim')return Number.isInteger(value)&&value>=0&&value<=50;
+  if(key==='lens')return Number.isFinite(value)&&value>=.75&&value<=1.3;
+  if(key==='mode')return value==='lite'||value==='full';
+  if(key==='scale'||key==='bubbleScale')return Number.isFinite(value)&&value>=.5&&value<=2;
+  return [...toggles,'music','followHost','saver','autoStart'].includes(key)&&typeof value==='boolean';
+}
+export function createRate(){
+  let last=null;
+  return (n,now)=>{
+    const hz=last&&now>last.now&&n>=last.n?(n-last.n)*1000/(now-last.now):null;
+    last={n,now};
+    return hz;
+  };
+}

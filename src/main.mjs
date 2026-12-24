@@ -1,0 +1,598 @@
+import {app,BrowserWindow,screen,ipcMain,Menu,Tray,nativeImage,dialog,shell,session} from 'electron';
+import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {quoteBook,readLines,layouts} from './quotes.mjs';
+import {createConversation,previewQuota} from './conversation.mjs';
+import {bubbleHit} from './bubble-layout.mjs';
+import {defaultSize,sizePreference,initialSettings,resized} from './position.mjs';
+import {locationSettings,locate,drag} from './position.mjs';
+import {pointAt,opaque} from './motion.mjs';
+import {createExcitement} from './excitement.mjs';
+import {createStroke} from './attention.mjs';
+const excitement=createExcitement(),stroke=createStroke();
+let starsUntil=0;
+import {createDesktop,watchKeyboardIdle} from './desktop.mjs';
+import {cue} from './interaction.mjs';
+import {createNap} from './behavior.mjs';
+import {inspectSource,loadPack} from './packs.mjs';
+import {watchSignals} from './signals.mjs';
+import {readQuota,stopQuota} from './usage.mjs';
+import {harness} from './verify.mjs';
+import {startupControl,hostLifetime,userStartup} from './startup.mjs';
+import {features,panelState,wingRoom} from './settings.mjs';
+import {widgetMenu} from './menu.mjs';
+import {createPanel} from './panel-host.mjs';
+
+const here=dirname(fileURLToPath(import.meta.url)),root=dirname(here);
+const measure=process.argv.includes('--measure'),bench=measure||process.argv.includes('--verify');
+const dataRoot=join(process.env.LOCALAPPDATA,'NiangMotionLab',bench?'tests':'profile');
+mkdirSync(dataRoot,{recursive:true});
+app.setPath('userData',dataRoot);
+app.setAppUserModelId('Niang.Motion.Lab');
+app.setName('Niang Motion Lab');
+if(!app.requestSingleInstanceLock())app.exit();
+const automatic=!bench&&process.argv.includes('--autostart');
+app.on('second-instance',(_event,args)=>{
+  if(!bench&&!args.includes('--autostart')&&alive()){setHidden(false);if(draw)popup();else panel.open();}
+});
+const saved=join(dataRoot,'options.json');
+const legacy=join(process.env.LOCALAPPDATA,'GPTNiangUsage','state','settings.json');
+const localModel=read(join(root,'local.json')).model||'';
+function read(file){try{return JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));}catch{return {};}}
+const current=bench?{model:read(join(dirname(dataRoot),'profile','options.json')).model}:read(saved);
+let startup,changingStartup=false,retiring=false,registered=false,firstLoad=true,retryAfter=0;
+const shouldRetire=hostLifetime();
+function launcher(){
+  return startup??=startupControl({shell,root,folder:userStartup(),store:join(dirname(dataRoot),'startup'),
+    compiler:join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe')});
+}
+const old=()=>locationSettings(read(legacy));
+const previous=bench||current.bubbleVersion?{}:read(legacy);
+const prefs=current.bubbleVersion?current:previous;
+const bundled=join(root,'upstream','windows-js','assets');
+const quoteLayouts=layouts(readLines(join(bundled,'quote-layouts.json')));
+// The original widget's click is a single pair. Missing either file means silence.
+function readPair(folder){
+  try{
+    const [press,release]=['press.wav','release.wav'].map(name=>readFileSync(join(folder,name)));
+    if([press,release].every(f=>f.length>44&&f.toString('ascii',0,4)==='RIFF'&&f.toString('ascii',8,12)==='WAVE'))
+      return {press,release};
+  }catch{}
+}
+const clickPair=readPair(bundled);
+function clickPayload(){
+  return {...clickPair,volume:s.soundVolume,enabled:s.soundOn,muted:bench};
+}
+let s={...initialSettings(current,bench?locationSettings:old),sizeVersion:4,autoStart:current.autoStart!==false,
+  mode:process.argv.includes('--full')||(!bench&&current.mode==='full'&&!process.argv.includes('--lite'))?'full':'lite',
+  model:typeof current.model==='string'&&/^[a-z]:[\\/]/i.test(current.model)?current.model:
+    typeof localModel==='string'&&/^[a-z]:[\\/]/i.test(localModel)?localModel:'',
+  ...features(current),bubbleVersion:2,preferDiscrete:current.preferDiscrete!==false,
+  bubbleTapAdvance:prefs.bubbleTapAdvance===true,
+  soundOn:prefs.soundOn!==false,soundVolume:Number.isFinite(prefs.soundVolume)?Math.max(0,Math.min(prefs.soundVolume,1)):.9,
+  autoQuoteEnabled:!bench&&prefs.autoQuoteEnabled===true,
+  autoQuoteIntervalSeconds:Number.isInteger(prefs.autoQuoteIntervalSeconds)?Math.max(10,Math.min(86400,prefs.autoQuoteIntervalSeconds)):60,
+  zoom:[1,1.94,2.25,2.6].includes(current.zoom)?current.zoom:undefined};
+// Chromium chooses the process-wide GPU before the first window. A mode
+// change alone cannot move existing GPU resources between adapters.
+const preferDiscrete=bench?!process.argv.includes('--system-gpu'):s.preferDiscrete;
+if(preferDiscrete)app.commandLine.appendSwitch('force-high-performance-gpu');
+if(current.sizeVersion===3&&current.scale===.9&&current.trim===4&&current.bubbleFit==null)s.trim=3;
+if(bench){s.followHost=false;s.side='right';s.anchor='right';s.right=24;s.bottom=36;}
+function persist(){
+  panel.change();
+  if(bench)return;
+  const file=saved+'.tmp';
+  try{writeFileSync(file,JSON.stringify(s,null,2));renameSync(file,saved);}
+  catch{warn('无法保存独立设置，本次调整只在退出前有效。');}
+}
+async function startupSetting(value,initial=false){
+  if(changingStartup||unload)return;
+  changingStartup=true;
+  try{
+    s.autoStart=bench?value:await (initial?launcher().restore(current.autoStart):launcher().set(value));
+  }catch{
+    try{s.autoStart=launcher().installed();}catch{s.autoStart=false;}
+    if(!automatic||!initial)await warn('随 Codex 启动未能更改。请检查启动文件夹、同名快捷方式和 .NET Framework。');
+  }finally{
+    changingStartup=false;
+    if(!unload)persist();
+  }
+}
+function retireIfClosed(){
+  if(retiring||bench||performance.now()<retryAfter)return;
+  const eligible=s.autoStart&&s.followHost&&!manualHide&&!panel.sampling&&ready&&!changingStartup&&!loading&&!press;
+  if(!shouldRetire({now:performance.now(),handle:activeHandle,eligible,exists:desktop.windowExists}))return;
+  retiring=true;
+  // Do not leave a resident Electron process waiting for a new Codex window.
+  Promise.resolve().then(()=>launcher().waitForHost()).then(ok=>{
+    if(ok&&!unload&&!activeHandle&&s.autoStart&&s.followHost)app.quit();
+    else {retiring=false;retryAfter=performance.now()+30000;}
+  }).catch(()=>{retiring=false;retryAfter=performance.now()+30000;});
+}
+const warn=message=>dialog.showMessageBox({type:'warning',title:'实时挂件',message});
+const desktop=createDesktop();
+let win,tray,test,off,frame,geo,ready=false,draw=false,unload=false,manualHide=false,hostHidden=false;
+let ignore=true,press=null,mask=null,card=null,music=false,lastCursor='',lastConfig='',timer,clock,packPending;
+let who='',credit='',lastGood=s.model,loading=false,failed=false,work='idle',isAstra=false;
+const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes:300,used:32,remaining:68,resetsAt:Date.now()/1e3+5200},{minutes:10080,used:16,remaining:84,resetsAt:Date.now()/1e3+164000}]};
+let adapter='',sampling=false;
+const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra}),
+  hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待 Codex 前台':'隐藏停绘',
+  apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:()=>send('meter')});
+const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
+  readLines(join(root,'upstream','windows-js','assets','quotes.json'))],bench?()=>0:Math.random);
+const nap=createNap();
+let lastDoze=0,headEntered=false,quietSince=0;
+let activeHandle=0,lastBounds=null;
+let keyboardOff=null,previewUntil=0;
+function activity(){
+  const sleeping=nap.asleep;
+  nap.activity(performance.now());
+  if(lastDoze){lastDoze=0;send('doze',0);}
+  if(sleeping&&ready){lastCursor='';send('state',work);}
+}
+function configureNap(){
+  keyboardOff?.();keyboardOff=null;
+  activity();
+  if(!bench&&s.naps&&isAstra&&alive()){
+    try{keyboardOff=watchKeyboardIdle(win,activity);}catch{keyboardOff=null;}
+  }
+}
+function snooze(){
+  nap.sleep();excitement.reset();stroke.reset();send('state','sleep');
+}
+let lastQuote=-1,nextQuoteAt=0;
+function publish(data){
+  if(data?.mode==='quota')data={...data,revision:scene.revision};
+  if(data?.mode==='quote'){
+    data={...data,layout:quoteLayouts.get(data.text),revision:scene.revision};
+    if(lastQuote!==scene.revision){
+      lastQuote=scene.revision;
+      data.mood=s.reactions&&isAstra?quotes.mood(data.text)??null:null;
+    }
+  }
+  send('bubble',data);
+}
+const {scene,refresh,showCard}=createConversation({readQuota,bench,sampleStatus,settings:{bubbleTapAdvance:s.bubbleTapAdvance},quote:quotes.next,publish});
+const alive=()=>!unload&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed();
+function send(k,v){if(alive())win.webContents.send('state',k,v);}
+function toFrame(r){return {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};}
+function getFrame(){
+  hostHidden=false;
+  if(s.followHost&&!bench){
+    const host=desktop.host(true);
+    if(host?.visible){
+      if(activeHandle!==host.handle)lastBounds=null;
+      activeHandle=host.handle;
+      const a=screen.screenToDipPoint({x:host.x,y:host.y});
+      const b=screen.screenToDipPoint({x:host.x+host.width,y:host.y+host.height});
+      return {left:a.x,top:a.y,right:b.x,bottom:b.y};
+    }
+    hostHidden=true;activeHandle=0;
+  }
+  activeHandle=0;
+  return toFrame(screen.getPrimaryDisplay().workArea);
+}
+let previewSettings=null,previewTimer;
+function framing(settings){
+  return isAstra&&settings.zoom!==1?settings:{...settings,trim:0,lens:1};
+}
+function previewSize(key,value){
+  const camera=key==='trim'||key==='lens';
+  if(camera&&(!isAstra||s.zoom===1))return;
+  previewSettings=camera?{...s,[key]:value}:sizePreference(s,key,value);
+  position();
+  if(!camera&&scene.collapsed)send('bubble',previewQuota());
+  clearTimeout(previewTimer);
+  previewTimer=setTimeout(endPreview,1700);
+}
+function endPreview(){
+  if(!previewSettings)return;
+  clearTimeout(previewTimer);previewSettings=null;
+  if(alive()){
+    position();
+    if(scene.collapsed)send('bubble',null);
+  }
+}
+function position(){
+  const effective=framing(previewSettings||s);
+  const {wide,zoom}=view(effective);
+  const next=locate(effective,frame,wide);
+  Object.assign(next.geometry,{wide,zoom,wingRoom:wide&&wingRoom(effective)});
+  const b=win.getBounds();
+  if(Object.keys(b).some(k=>Math.abs(b[k]-next.bounds[k])>=1)){
+    win.setBounds(next.bounds,false);
+    lastBounds=win.getBounds();
+  }else lastBounds=b;
+  geo=next.geometry;
+  const value=JSON.stringify(geo);
+  if(lastConfig!==value){lastConfig=value;if(ready)send('config',geo);}
+}
+function setHidden(value){
+  manualHide=value;
+  if(!value&&alive()&&ready){
+    frame=getFrame();
+    if(!hostHidden)position();
+  }
+  syncWindow();
+}
+function syncWindow(){
+  if(!alive()||!ready||bench)return;
+  const visible=!manualHide&&!hostHidden;
+  if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
+  if(visible===draw)return;
+  draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
+  clearTimeout(timer);
+  if(visible){lastCursor='';checkPointer();win.showInactive();if(s.followHost&&!panel.sampling)win.moveTop();}else {press=null;hit(false);win.hide();}
+  send('run',visible);
+  timer=visible?setTimeout(poll,14):null;
+}
+function hit(value){
+  if(measure||ignore===!value)return;
+  ignore=!value;
+  if(ignore)win.setIgnoreMouseEvents(true,{forward:true});
+  else win.setIgnoreMouseEvents(false);
+}
+function checkPointer(){
+  if(!alive()||!draw||!geo||bench||press)return 100;
+  const p=screen.getCursorScreenPoint(),box=lastBounds??win.getBounds();
+  const x=p.x-box.x,y=p.y-box.y,at=pointAt(x,y,geo.girl,isAstra&&s.zoom!==1?geo:null);
+  const overCard=bubbleHit(card,x,y);
+  const solid=opaque(mask,at.u,at.v);
+  hit(!!overCard||solid);
+  const now=performance.now(),blocked=!!overCard;
+  const cursor=cue(at,geo,solid,blocked,s.followMouse);
+  if(!nap.asleep&&s.companion&&s.followMouse&&s.rub&&cursor.head&&!headEntered)activity();
+  headEntered=cursor.head;
+  if(!nap.asleep&&s.stars&&excitement.sample(at.u,at.v,geo.girl.width,now,blocked)){
+    activity();stroke.reset();starsUntil=now+2300;send('stars',excitement.direction);
+  }else if(!nap.asleep&&s.rub&&stroke.sample(at.u,at.v,now,!blocked&&solid&&now>starsUntil,isAstra?geo:null)){activity();send('gesture','rub');}
+  // Keep hit testing while asleep. Movement alone never wakes the character.
+  if(nap.asleep)return cursor.inside?22:45;
+  const old=lastCursor;
+  if(!old||old.inside!==cursor.inside||old.blocked!==cursor.blocked||
+     s.followMouse&&(old.x!==cursor.x||old.y!==cursor.y||old.near!==cursor.near||
+       old.head!==cursor.head||old.u!==cursor.u||old.v!==cursor.v)){
+    send('cursor',cursor);lastCursor=cursor;quietSince=now;
+  }
+  if(cursor.inside||overCard)return 14;
+  const trackingNearby=(s.followMouse||s.stars)&&cursor.near;
+  return trackingNearby||music||now-quietSince<1200?20:40;
+}
+function poll(){
+  if(unload)return;
+  const delay=checkPointer();
+  if(music&&draw){
+    const level=desktop.peak();
+    if(level!==null&&level>.015)send('beat',level);
+  }
+  timer=draw?setTimeout(poll,delay):null;
+}
+function tick(){
+  if(unload)return;
+  if(!manualHide){
+    const prev=frame,lastHost=activeHandle;
+    frame=getFrame();
+    if(!hostHidden&&!press&&(!lastBounds||!prev||prev.left!==frame.left||prev.right!==frame.right||
+       prev.top!==frame.top||prev.bottom!==frame.bottom))position();
+    if(draw&&!hostHidden&&s.followHost&&lastHost!==activeHandle&&!panel.sampling)win.moveTop();
+  }
+  syncWindow();retireIfClosed();scene.tick();
+  if(previewUntil&&performance.now()>=previewUntil){previewUntil=0;activity();send('state',work);}
+  if(keyboardOff&&!nap.asleep&&ready&&draw&&work==='idle'&&!previewUntil){
+    const now=performance.now(),level=Math.floor(nap.drowsiness(now)*40);
+    if(level!==lastDoze){lastDoze=level;send('doze',level/40);}
+    if(nap.due(now)&&scene.collapsed&&!press&&!previewSettings)snooze();
+  }
+  if(s.autoQuoteEnabled){
+    const now=Date.now();
+    const busy=nap.asleep||!!previewUntil||!draw||!!previewSettings||!scene.collapsed||press||panel.sampling||work!=='idle'||lastDoze>20;
+    if(!nextQuoteAt||busy)nextQuoteAt=now+s.autoQuoteIntervalSeconds*1000;
+    else if(now>=nextQuoteAt){nextQuoteAt=0;scene.show('quote');}
+  }
+  clock=setTimeout(tick,manualHide?900:draw?125:180);
+}
+function signal(v){
+  previewUntil=0;activity();work=v;if(ready)send('state',v);
+  if(v==='done')scene.show('completion',{text:'答完啦。'});
+  else if(scene.mode==='completion')scene.hide();
+}
+function setSource(){
+  return dialog.showOpenDialog({title:'选择 LangCore 的角色包或目录',properties:['openFile'],filters:[{name:'pack.json、rig.json、langcore.json',extensions:['json']}]});
+}
+async function choose(folder=false){
+  const pick=folder?await dialog.showOpenDialog({title:'选择已解压的 LangCore 角色目录',properties:['openDirectory']}):await setSource();
+  if(pick.canceled)return;
+  try{
+    const options=await inspectSource(pick.filePaths[0]);
+    let index=0;
+    if(options.length>1){
+      const {response}=await dialog.showMessageBox({message:'选择要导入的角色',buttons:[...options.map(o=>o.name),'取消'],cancelId:options.length});
+      if(response>=options.length)return;
+      index=response;
+    }
+    await reload({model:options[index].path,zoom:undefined});
+  }catch(e){await warn(e.message);}
+}
+async function reload(next={}){
+  if(loading)return;
+  loading=true;panel.change();
+  let pack;
+  try{pack=await loadPack(next.model||s.model);}
+  catch(e){loading=false;panel.change();if(bench)throw e;if(automatic&&firstLoad){app.quit();return;}await warn(e.message);return;}
+  s={...s,...next};packPending=pack;
+  who=pack.name;credit=pack.credit;
+  isAstra=createHash('sha256').update(JSON.stringify(pack.rig)).digest('hex')==='ca89818277140c5ce55c7927787079b004618ac47dc72e3b658aca245452aa06';
+  if(isAstra)credit='人设原案 ZipZipPipe · 模型 Sonata1015 · 个人非商业用途';
+  const mounted=ready;
+  ready=false;failed=false;draw=false;mask=null;press=null;lastCursor='';
+  desktop.setMusicEnabled(false);hit(false);frame=getFrame();position();
+  if(mounted)send('reload');
+  else {card=null;win.hide();await win.loadFile(join(here,'index.html'));}
+}
+function change(next){s={...s,...next};frame=getFrame();position();persist();lastCursor='';syncWindow();}
+function listen(){
+  off?.();off=null;
+  if(s.signals&&!bench)off=watchSignals(signal);
+  else if(!s.signals)signal('idle');
+}
+async function applySetting(key,value){
+  if(previewSettings&&!['lens','trim','scale','bubbleScale'].includes(key))endPreview();
+  if(key==='autoStart')return startupSetting(value);
+  if(key==='preferDiscrete'){change({preferDiscrete:value===true});return;}
+  if(key==='mode'){
+    if(value!==s.mode)await reload({mode:value});
+    return;
+  }
+  if(['scale','bubbleScale','bubbleFit'].includes(key)){
+    s=sizePreference(s,key,value);
+    if(previewSettings)previewSettings=s;
+    position();persist();return;
+  }
+  if(key==='zoom'){
+    mask=null;hit(false);excitement.reset();stroke.reset();
+    change({zoom:value||undefined});return;
+  }
+  if(key==='autoQuoteEnabled'||key==='autoQuoteIntervalSeconds'){nextQuoteAt=0;change({[key]:value});return;}
+  if(key==='soundVolume'){
+    if(Number.isFinite(value)&&value>=0&&value<=1){change({soundVolume:value});send('soundPack',clickPayload());}
+    return;
+  }
+  if(key==='soundOn'){change({soundOn:value});send('sounds',value);return;}
+  if(key==='bubbleTapAdvance'){scene.settings.bubbleTapAdvance=value;change({bubbleTapAdvance:value});return;}
+  if(key==='trim'||key==='lens'){
+    if(!isAstra||s.zoom===1)throw Error('requires portrait');
+    if(previewSettings)previewSettings={...s,[key]:value};
+    change({[key]:value});return;
+  }
+  if(key==='music'){
+    music=value;desktop.setMusicEnabled(music&&draw);panel.change();
+    if(!music)send('beatOff');
+    return;
+  }
+  if(key==='followHost'){
+    if(value!==s.followHost){
+      const oldFrame=frame;s.followHost=value;
+      const nextFrame=getFrame();
+      change({left:s.left+oldFrame.left-nextFrame.left,right:s.right+nextFrame.right-oldFrame.right,
+        bottom:s.bottom+nextFrame.bottom-oldFrame.bottom});
+    }
+    return;
+  }
+  s[key]=value;
+  if(key==='stars'){excitement.reset();starsUntil=0;}
+  if(key==='rub')stroke.reset();
+  if(key==='signals')listen();
+  if(key==='naps')configureNap();
+  if(key==='followMouse')lastCursor='';
+  send('features',features(s));persist();
+}
+function menuCommand(name,value){
+  activity();
+  switch(name){
+    case 'set':return applySetting(value.key,value.value);
+    case 'quota':
+      if(!scene.collapsed&&scene.mode==='quota')scene.hide();
+      else {scene.show('quota');refresh();}
+      break;
+    case 'refresh':scene.refreshFromMenu();break;
+    case 'quote':scene.show('quote');break;
+    case 'choose':return choose(value);
+    case 'legacy':return change({...old(),bubbleFit:'manual'});
+    case 'defaults':
+      endPreview();
+      return change({...resized({...s,bubbleFit:'balanced'},defaultSize),trim:3,lens:1,...(isAstra?{zoom:undefined}:{})});
+    case 'corner':return change({...locationSettings(),scale:s.scale,bubbleScale:s.bubbleScale,side:'right',anchor:'right',followHost:false});
+    case 'preview':
+      if(work!=='idle')break;
+      previewUntil=0;
+      if(value==='sleep'){previewUntil=performance.now()+5500;snooze();}
+      else if(value==='stretch'){
+        previewUntil=performance.now()+3200;send('state','idle');send('stretch');
+      }else if(['idle','thinking','done','waiting'].includes(value)){
+        if(value!=='idle')previewUntil=performance.now()+3200;
+        send('state',value);
+      }else{
+        send('state','idle');
+        if(value==='wings'&&view().wingRoom&&s.wingMotion)send('wings');
+        else if(value==='invite')send('invite');
+        else if(value==='stars')send('stars',1);
+        else send('gesture',value);
+      }
+      break;
+    case 'hooks':return shell.openPath(join(root,'docs','HOOKS.zh-CN.md'));
+    case 'panel':return panel.open();
+    case 'hide':setHidden(!manualHide);break;
+    case 'about':return dialog.showMessageBox({message:who,detail:[credit,'独立实验版 · 非官方同人项目','源自 GPT-Niang · 播放器 banana-live2d-player','代码 AGPL-3.0-only · 素材另计'].join('\n')});
+    case 'quit':app.quit();break;
+  }
+}
+function menu(){
+  return Menu.buildFromTemplate(widgetMenu({s,who,credit,manualHide,scene,view:view(),isAstra,
+    music,clicksAvailable:!!clickPair,legacyAvailable:existsSync(legacy),command:menuCommand}));
+}
+function popup(){menu().popup({window:win});}
+function view(settings=framing(s)){
+  const wide=isAstra&&settings.zoom===undefined;
+  const base=settings.zoom??(wide?2.25/1.28:isAstra?2.25:1);
+  return {zoom:base*settings.lens,base,wide,wingRoom:wide&&wingRoom(settings)};
+}
+ipcMain.handle('load',e=>{
+  if(e.sender!==win.webContents||!packPending)throw Error('no selection');
+  const pack=packPending;packPending=null;
+  return {pack,fastGpu:preferDiscrete,
+    noMSAA:isAstra&&!(bench&&process.argv.includes('--msaa')),
+    target:bench&&process.argv.includes('--fps50')?50:0,clicks:clickPayload(),geometry:geo,zoom:view().zoom,bench,mode:s.mode,astra:isAstra,features:features(s),legacy:bench&&process.argv.includes('--before')};
+});
+ipcMain.on('event',async(e,k,v)=>{
+  if(!alive()||e.sender!==win.webContents)return;
+  if(k==='meter'){
+    panel.frames(v);
+    if(sampling&&Number.isFinite(v.count)&&Number.isFinite(v.now)){
+      const first=sampling.samples[0];
+      sampling.samples.push({frames:v.count,t:v.now,low:v.low});
+      if(first&&v.now-first.t>30000){
+        clearInterval(sampling.timer);
+        const output=join(root,'artifacts','motion-v4');
+        try{
+          mkdirSync(output,{recursive:true});
+          writeFileSync(join(output,'live.json'),JSON.stringify({adapter,mode:s.mode,
+            napReady:!!keyboardOff,hz:1000*(v.count-first.frames)/(v.now-first.t),samples:sampling.samples},null,2));
+        }catch{}
+        sampling=false;
+      }
+    }
+  }
+  if(bench)test.receive(k,v);
+  if(k==='mask'&&v?.length===10816){mask=v;checkPointer();}
+  if(k==='card'){card=v;checkPointer();}
+  if(k==='ready'){
+    adapter=/^(?:NVIDIA|Intel|AMD|SwiftShader|(?:RTX|GTX)\s+\d{4})$/i.test(v.adapter)?v.adapter:'';
+    loading=false;ready=true;lastGood=s.model;panel.change();
+    if(bench){
+      if(process.argv.includes('--current'))menu();
+      if(!process.argv.includes('--sweep')&&!process.argv.includes('--pixels'))win.showInactive();
+      if(measure){
+        // Observe the actual host/cursor at the normal cadence. Only the animation input is scripted.
+        const watch=()=>{if(!alive())return;desktop.host();clock=setTimeout(watch,win.isVisible()?175:480);};
+        const pointer=()=>{
+          if(!alive())return;
+          const visible=win.isVisible();
+          if(visible)screen.getCursorScreenPoint();
+          timer=setTimeout(pointer,visible?16:450);
+        };
+        watch();pointer();
+        if(process.argv.includes('--close-test')){
+          setTimeout(()=>{if(alive())win.destroy();},64);return;
+        }
+      }
+      test.run(v).catch(test.fail);return;
+    }
+    firstLoad=false;
+    configureNap();
+    if(!registered){registered=true;void startupSetting(s.autoStart,true);}
+    else persist();
+    draw=false;frame=getFrame();if(!hostHidden)position();
+    if(process.argv.includes('--live-sample')&&!sampling){
+      sampling={samples:[],timer:setInterval(()=>send('meter'),1000)};
+      sampling.timer.unref();
+    }
+    desktop.setMusicEnabled(!manualHide&&!hostHidden&&music);
+    if(manualHide||hostHidden){win.hide();send('run',false);}
+    syncWindow();send('config',geo);send('state',work);showCard();
+  }
+  if(bench)return;
+  if(k==='fault'&&!failed){
+    failed=true;loading=false;ready=false;draw=false;win.hide();panel.change();
+    if(automatic&&firstLoad){app.quit();return;}
+    await warn('角色绘制失败，请检查模型和 WebGL 2 支持。可以从托盘重新导入。');
+    if(lastGood&&s.model!==lastGood)reload({model:lastGood,zoom:undefined});
+  }
+  const wakingPress=k==='press'&&nap.asleep;
+  if(k==='menu'||k==='press'||k==='next'||k==='engaged')activity();
+  if(k==='menu')popup();
+  if(k==='next')scene.bubbleClick();
+  if(k==='refresh'&&!scene.collapsed)scene.refreshInside();
+  if(k==='scale'&&[1,-1].includes(v))applySetting('scale',s.scale+v*.05);
+  if(k==='press'){endPreview();press={box:win.getBounds(),origin:s,wakingPress};excitement.reset();stroke.reset();}
+  if(k==='drag'&&press&&Number.isFinite(v.dx)&&Number.isFinite(v.dy)){
+    const moved=drag(framing(press.origin),frame,press.box,v.dx,v.dy,view().wide);
+    s={...moved,trim:s.trim,lens:s.lens};position();
+  }
+  if(k==='release'&&press){
+    const justWoke=press.wakingPress;
+    press=null;
+    if(['pat','cheek','wave','winkLeft','winkRight'].includes(v)){
+      if(s.touch&&!justWoke)send('gesture',v);
+      scene.characterClick();
+      if(!scene.collapsed&&scene.mode==='quota')refresh();
+    }else persist();
+  }
+});
+function icon(){
+  const n=32,p=Buffer.alloc(n*n*4);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=(y*n+x)*4;
+    if(Math.hypot(x-15.5,y-15.5)>15.5)continue;
+    const star=Math.sqrt(Math.abs(x-15.5))+Math.sqrt(Math.abs(y-15.5))<3.85;
+    p.set(star?[247,248,255,255]:[165,83,116,255],i);
+  }
+  return nativeImage.createFromBitmap(p,{width:n,height:n});
+}
+function shutdown(){
+  if(unload)return;
+  unload=true;draw=ready=false;if(sampling)clearInterval(sampling.timer);
+  keyboardOff?.();keyboardOff=null;
+  clearTimeout(previewTimer);clearTimeout(timer);clearTimeout(clock);off?.();stopQuota();desktop.dispose();tray?.destroy();
+  panel.close();
+}
+app.on('before-quit',shutdown);
+app.on('window-all-closed',()=>app.quit());
+app.whenReady().then(async()=>{
+  if(automatic){
+    try{if(!s.autoStart||!s.model||!existsSync(s.model)||!launcher().installed()){app.quit();return;}}
+    catch{app.quit();return;}
+  }
+  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
+  session.defaultSession.setPermissionCheckHandler(()=>false);
+  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}));
+  win=new BrowserWindow({width:378,height:378,show:false,frame:false,transparent:true,resizable:false,
+    hasShadow:false,alwaysOnTop:!bench&&!s.followHost,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
+    webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'preload.cjs'),backgroundThrottling:false}});
+  // app.exit() skips before-quit. Cancel both pollers even on forced teardown.
+  win.once('closed',shutdown);
+  win.on('move',()=>{lastBounds=null;});
+  win.on('resize',()=>{lastBounds=null;});
+  win.webContents.once('destroyed',shutdown);
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',e=>e.preventDefault());
+  win.setIgnoreMouseEvents(true,{forward:true});
+  if(bench){
+    const output=process.argv.includes('--motion-v5')?join(root,'artifacts','motion-v5'):process.argv.includes('--motion-v4')?join(root,'artifacts','motion-v4'):process.argv.includes('--motion-v3')?join(root,'artifacts','motion-v3'):
+      process.argv.includes('--motion-v2')?join(root,'artifacts','motion-v2'):join(root,'artifacts');
+    const scenario=process.argv.includes('--social')?'social':process.argv.includes('--cost4')?'cost4':process.argv.includes('--acting-test')?'acting':process.argv.includes('--pixels')?'pixels':measure?(process.argv.includes('--panel-cost')?'panel':process.argv.includes('--reverse')?'reverse':'measure'):
+      process.argv.includes('--before')?'before':process.argv.includes('--current')?'current':
+      process.argv.includes('--look')?'looks':process.argv.includes('--pacing')?'pacing':'regression';
+    const dir=join(output,scenario);
+    test=harness({app,win,send,dir,mode:s.mode,measure,mask:()=>mask,scene,hit,desktop,panel,shutdown,card:()=>card,applySetting});
+    win.webContents.on('console-message',details=>{if(details.level==='error')console.error(details.message.slice(0,500));});
+  }else{
+    tray=new Tray(icon());tray.setToolTip('龙娘 · 实时挂件（右键设置）');
+    tray.on('right-click',()=>tray.popUpContextMenu(menu()));
+    tray.on('click',()=>setHidden(!manualHide));
+    listen();
+  }
+  if(s.model){
+    await reload();
+    if(!bench&&!automatic&&!ready&&!loading)await choose();
+  }
+  else if(bench)throw Error('load a local pack before testing');
+  else await choose();
+  if(!bench){
+    if(!loading&&!ready){app.quit();return;}
+    tick();if(draw&&!timer)poll();
+  }
+}).catch(e=>{if(bench)console.error(e);else if(!automatic)dialog.showErrorBox('实时挂件','启动失败，请检查安装与模型目录。');app.exit(1);});
