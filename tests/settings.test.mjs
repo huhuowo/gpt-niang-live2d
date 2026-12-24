@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {features,panelState,validOption,createRate} from '../src/settings.mjs';
+import {features,panelState,validOption,createRate,createFrameMeter} from '../src/settings.mjs';
 import {pacing} from '../src/pacing.mjs';
 import {createAttention} from '../src/attention.mjs';
 import {trimmedView} from '../src/character.mjs';
@@ -140,6 +140,69 @@ test('meter reports drawn frames per elapsed second and resets across reload',()
   assert.equal(rate(185,1950),40);
   assert.equal(rate(185,2950),0);
   assert.equal(rate(12,240),null);
+});
+test('frame rate compares only matching epochs and targets, including real stalls',()=>{
+  const rate=createRate();
+  assert.equal(rate(120,2000,1,60),null);
+  assert.equal(rate(180,3000,1,60),60);
+  assert.equal(rate(181,4000,2,60),null); // Briefly hidden and back at 60 Hz.
+  assert.equal(rate(187,6000,2,60),3);
+  assert.equal(rate(187,7000,2,60),0);
+  assert.equal(rate(217,8000,2,30),null);
+  assert.equal(rate(247,9000,2,30),30);
+  assert.equal(rate(260,10000,4,30),null); // Through another tier between polls.
+});
+test('frame samples publish immediately and do not mix hidden or replaced requests',()=>{
+  const requests=[],output=[];
+  const meter=createFrameMeter(id=>requests.push(id),data=>output.push(data));
+  const reply=(count,now,extra={})=>meter.frames({id:requests.at(-1),count,now,epoch:1,hz:60,low:42,...extra});
+  meter.sample(true);
+  assert.deepEqual(output.at(-1),{visible:true,fps:null,low:null});
+  assert.equal(reply(20,100),true); // Request a second observation after 250 ms.
+  meter.sample(true);
+  assert.equal(reply(35,350),false);
+  assert.deepEqual(output.at(-1),{visible:true,fps:60,low:42});
+  meter.sample(true);
+  const old=requests.at(-1);
+  meter.sample(false);
+  assert.deepEqual(output.at(-1),{visible:false,fps:0,low:null});
+  const sent=output.length;
+  reply(45,400,{id:old});
+  assert.equal(output.length,sent);
+  meter.sample(true);
+  assert.notEqual(requests.at(-1),old);
+  for(const id of [old,undefined]){
+    reply(45,450,{id});
+    assert.deepEqual(output.at(-1),{visible:true,fps:null,low:null});
+  }
+  assert.equal(reply(46,480,{epoch:3,low:null}),true);
+  assert.deepEqual(output.at(-1),{visible:true,fps:null,low:null});
+  meter.sample(true);
+  reply(61,730,{epoch:3,low:18.4});
+  assert.deepEqual(output.at(-1),{visible:true,fps:60,low:18.4});
+  const before=output.length;
+  reply(62,740); // Duplicate callback.
+  meter.sample(true);
+  meter.reset(); // Closed or minimized panel.
+  reply(63,760);
+  assert.equal(output.length,before);
+});
+test('a slow renderer cannot replay stale stats or lose the underlying elapsed time',()=>{
+  let id,latest;
+  const meter=createFrameMeter(next=>{id=next;},sample=>{latest=sample;});
+  const reply=(count,now,low,token=id)=>meter.frames({id:token,count,now,epoch:5,hz:60,low});
+  meter.sample(true);reply(200,1000,58);
+  meter.sample(true);reply(260,2000,59);
+  meter.sample(true);
+  const late=id;
+  meter.sample(true);
+  assert.deepEqual(latest,{visible:true,fps:null,low:null});
+  reply(275,4100,2,late);
+  assert.equal(latest.fps,null);
+  reply(280,4500,1.5);
+  assert.deepEqual(latest,{visible:true,fps:8,low:1.5});
+  meter.sample(true);reply(290,5000,Infinity);
+  assert.deepEqual(latest,{visible:true,fps:20,low:null});
 });
 test('disabling spontaneous glances prevents new random draws without disabling gaze',()=>{
   const focus=createAttention(()=>{throw Error('glances should be asleep');});

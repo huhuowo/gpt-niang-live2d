@@ -4,6 +4,7 @@
 /.codex/
 /docs/*
 !/docs/HOOKS.zh-CN.md
+!/docs/GUIDE.zh-CN.md
 /*.md
 !/README.md
 !/THIRD_PARTY_NOTICES.md

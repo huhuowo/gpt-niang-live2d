@@ -397,6 +397,20 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       assert(rate('again')>43);
       clearTimeout(timer);log.passed=true;save();app.quit();return;
     }
+    if(process.argv.includes('--visits')){
+      const p=log.shots;
+      await sleep(1300);
+      send('cursor',{x:.55,y:-.12,u:.86,v:.37,inside:true,near:true,head:false});
+      await snap('beside',510);await snap('meet',980);await snap('released',1290);
+      assert(p.meet.smile>.4&&Math.abs(p.meet.eye)<Math.abs(p.beside.eye)*.5);
+      assert(p.released.smile<.3&&Math.abs(p.released.eye)>.3);
+      send('cursor',{x:.1,y:.3,u:.56,v:.18,inside:true,near:true,head:true});
+      send('gesture','rub');await snap('pat',710);await snap('thanks',1220);
+      assert(p.thanks.smile>.31&&p.thanks.lid<.8);
+      send('state','thinking');await snap('interrupt',480);
+      assert(p.interrupt.state==='thinking'&&p.interrupt.smile<0);
+      clearTimeout(timer);log.passed=true;save();app.quit();return;
+    }
     if(process.argv.includes('--social')){
       const p=log.shots;await snap('center');
       const at=(x=0,y=0,extra={})=>send('cursor',{x,y,u:.5+x*.5,v:.2,inside:true,near:true,...extra});

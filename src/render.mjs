@@ -3,7 +3,7 @@ import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
 import {animate,budgets,resolution} from './motion.mjs';
 import {profileFor,region,onScreen,proportions,trimmedView} from './character.mjs';
-import {createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
+import {arrivalGaze,createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
 import {createVisit,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
@@ -28,14 +28,18 @@ const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
 class SourceRenderer extends Live2DWebGLRenderer{
   deformPart(part,params,anchors,dst=part.deformedPositions){
+    const start=data.detail?performance.now():0;
     super.deformPart(part,params,anchors,dst);
+    if(data.detail)meshTime+=performance.now()-start;
     if(geometry.wingRoom&&profile.actions.astra)wings.pose(part,dst);
   }
   render(params,opts){
     // Player.setView clamps the compensated pan at deep crops. Keep the
     // original camera in the player and apply the crop to the viewport only.
     const view=trimmedView(profile.view,height/width);
+    if(data.detail)stageStart=performance.now();
     super.render(params,{...opts,...view},{width,height});
+    if(data.detail)paintTime=performance.now()-stageStart;
   }
 }
 async function texture(bytes,limit){
@@ -144,7 +148,9 @@ function hoverMask(now,resolve){
 }
 let asyncMasks=0,steps=[],waits=[],masks=[];
 const history=new Float64Array(340);
-let stamp=0,measuredRate=0;
+let stamp=0,measuredRate=0,epoch=0;
+let slowFrames=[],prevEnd=0,meshTime=0,paintTime=0,stageStart=0;
+const startAt=performance.now();let arrived;
 function currentLow(now){
   const times=[];
   for(let i=1;i<Math.min(stamp,history.length);i++){
@@ -168,7 +174,15 @@ function draw(){
   const beforeStep=bench?performance.now():now;
   if(state==='done'&&elapsed>3000){acting.interrupt(now);state='idle';}
   if(gesture&&now-gestureAt>=gestureDuration(gesture))gesture=null;
-  const sleeping=state==='sleep',target=pursue(sleeping?origin:cursor,dt);
+  arrived??=now;
+  let goal=cursor;
+  if(now-arrived<1190){
+    if(!data.arrival||!profile.actions.astra||state!=='idle'||!features.followMouse||!features.companion||
+       !features.glances||gesture||acting.pending||cardLook||now-starAt<2100||cursor.inside||cursor.blocked)
+      arrived=-Infinity;
+    else goal=arrivalGaze(cursor,now-arrived);
+  }
+  const sleeping=state==='sleep',target=pursue(sleeping?origin:goal,dt);
   const action=animate({state,elapsed,gesture,age:now-gestureAt,...target,pulse:sleeping?0:pulse},profile.actions);
   const reaction=acting.apply(action,now);
   const checking=state==='idle'&&features.quotaLook&&cardLook?.mode==='quota'&&!gesture&&
@@ -187,7 +201,7 @@ function draw(){
     if(stretch&&state==='done')action.pose.ParamBodyPosY=.23*Math.sin(Math.PI*Math.min(1,elapsed/2200))**2;
     if(features.companion||invite){
       const context={now,dt,state,gesture,age:now-gestureAt,starAge:now-starAt,
-        acting:!!reaction,cursor,features,scripted:bench,busy:!!cardLook,drowsiness:doze};
+        acting:!!reaction,cursor,features,scripted:bench&&!data.testVisit,busy:!!cardLook,drowsiness:doze};
       const ms=invite?invite(action,context):companion.update(action,context);
       if(!ms)invite=null;
       expressUntil=ms>0?now+ms:-Infinity;
@@ -198,15 +212,23 @@ function draw(){
   acting.mix(action.pose,now);
   player.setCursor(action.x,action.y);
   player.clearParamOverrides();player.setParams(action.pose);
+  if(data.detail)meshTime=0;
   const p=player.step(dt,now/1000);frames++;
   const drawn=performance.now();
   // Never label deliberate slow idle frames as missed interactive frames.
-  if(hz!==measuredRate){stamp=0;measuredRate=hz;}
+  if(hz!==measuredRate){stamp=0;measuredRate=hz;epoch++;}
   history[stamp++%history.length]=drawn;
+  if(data.detail&&lastFrame&&drawn-lastFrame>20){
+    slowFrames.push([frames,drawn-lastFrame,prevEnd-lastFrame,late,drawn-beforeStep,meshTime,paintTime-meshTime]
+      .map(x=>Math.round(x*100)/100));
+  }
   if(bench){steps.push(drawn-beforeStep);waits.push(late);if(lastFrame)intervals.push(drawn-lastFrame);lastFrame=drawn;}
-  if(snapshot||lastMask<0&&(!contour||!ready))silhouette(now);
+  // Astra's CPU contour is available before we first show the window.
+  // Only screenshot checks need a synchronous readback as a reference.
+  if(snapshot||lastMask<0&&!contour)silhouette(now);
   else if((cursor.inside||lastMask<0)&&contour){
-    if(now-lastMask>=110){
+    // A late draw takes priority. Keep the previous hit map for at most one more short interval.
+    if(now-lastMask>=110&&(lastMask<0||drawn-now<1000/hz-4||now-lastMask>=165)){
       send('mask',contour(trimmedView(profile.view,height/width),height/width));
       lastMask=now;if(bench)asyncMasks++;
     }
@@ -227,9 +249,10 @@ function draw(){
     const gl=stage.getContext('webgl2');
     const debug=gl.getExtension('WEBGL_debug_renderer_info');
     const adapter=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL).replace(/NVIDIA.*?((?:RTX|GTX)\s+\d{4})/i,'$1').match(/(?:RTX|GTX)\s+\d{4}|NVIDIA|Intel|AMD|SwiftShader/i)?.[0]:undefined;
-    send('ready',{adapter,maskDrift,aa:gl.getContextAttributes().antialias,target:features.frameLimit,hasClicks:data.hasClicks,width:stage.width,height:stage.height,parts:player.getManifest().parts.length,dpr:devicePixelRatio,astra:profile.actions.astra,warps:player.getManifest().head9Axis?.deformers?.length||0});
+    send('ready',{initialMs:performance.now()-startAt,adapter,maskDrift,aa:gl.getContextAttributes().antialias,target:features.frameLimit,hasClicks:data.hasClicks,width:stage.width,height:stage.height,parts:player.getManifest().parts.length,dpr:devicePixelRatio,astra:profile.actions.astra,warps:player.getManifest().head9Axis?.deformers?.length||0});
   }
   const finished=performance.now(),delay=clock.delay(finished);
+  if(data.detail)prevEnd=finished;
   // At 4 Hz a normal idle tick could skip most of the 380 ms opening motion.
   timer=setTimeout(draw,waiting?Math.max(1,Math.min(delay,waiting.untilNext-(finished-now))):delay);
 }
@@ -273,7 +296,7 @@ function update(kind,value){
     if(gesture==='rub'?!features.rub:!features.touch)gesture=null;
     wake();
   }
-  if(kind==='meter'){const now=performance.now();send('meter',{count:frames,now,low:currentLow(now)});}
+  if(kind==='meter'){const now=performance.now();send('meter',{id:value,epoch,hz:measuredRate,count:frames,now,low:currentLow(now)});}
   if(kind==='beatOff')pulse=0;
   const now=performance.now();
   if(kind==='reactionEnd'&&acting.pending){acting.interrupt(now);wake(220);}
@@ -343,7 +366,7 @@ function update(kind,value){
     lastBurst=now;acting.interrupt(now);gesture=null;starAt=now;direction=value;wake(2500);
   }
   if(kind==='run'){
-    running=!!value;clearTimeout(timer);stamp=0;
+    running=!!value;clearTimeout(timer);stamp=0;epoch++;
     if(!running){
       cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
       acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
@@ -352,7 +375,8 @@ function update(kind,value){
   }
   if(kind==='sample'&&bench){
     send('frames',{frames,asyncMasks,t:Date.now(),id:value,...pacing(intervals),
-      step:pacing(steps),wait:pacing(waits),mask:pacing(masks)});
+      step:pacing(steps),wait:pacing(waits),mask:pacing(masks),slowFrames:data.detail?slowFrames:undefined});
+    slowFrames=[];
     intervals=[];lastFrame=0;steps=[];waits=[];masks=[];
   }
   if(kind==='shot'&&bench){snapshot=value;wake();}

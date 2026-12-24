@@ -123,11 +123,20 @@ test('timer rounding does not drift, long timer stalls restart the frame budget'
   close(clock.delay(10016), 1000 / 60 - 3);
 });
 
+test('sustained misses back off until a frame meets its deadline',()=>{
+  const clock=createScheduler();
+  clock.begin(0);
+  assert.equal(clock.delay(36),3);
+  clock.begin(39);assert.equal(clock.delay(81),8);
+  clock.begin(89);clock.delay(92);
+  clock.begin(106);assert.equal(clock.delay(142),3);
+});
+
 test('a long draw does not force an immediate catch-up draw or double-count lateness', () => {
   const clock = createScheduler();
   clock.begin(0);
   const gap = clock.delay(76);
-  assert.ok(gap >= 5 && gap < 1000 / 60);
+  assert.ok(gap >= 2 && gap <= 4);
   const next = clock.begin(76 + gap);
   assert.equal(next.late, 0);
   close(clock.delay(79 + gap), 1000 / 60 - 3);

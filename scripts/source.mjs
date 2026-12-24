@@ -6,7 +6,7 @@ import {crc32,deflateRawSync} from 'node:zlib';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=[
   '.gitignore','package.json','package-lock.json','LICENSE','README.md','THIRD_PARTY_NOTICES.md','start.cmd',
-  'docs/HOOKS.zh-CN.md','scripts/WatchCodex.cs','src/startup.mjs','tests/startup.test.mjs',
+  'docs/HOOKS.zh-CN.md','docs/GUIDE.zh-CN.md','scripts/WatchCodex.cs','src/startup.mjs','tests/startup.test.mjs',
   'lib/LICENSE','lib/runtime/plan.mjs','lib/src/core/layout.mjs','lib/src/core/quota.mjs','lib/src/core/scene.mjs',
   'scripts/compare.py','scripts/report-motion.py','scripts/sampler.py','scripts/signal.mjs','scripts/source.mjs',
   ...['attention','character','desktop','excitement','legacy','main','motion','packs','position','render','signals','usage','verify'].map(x=>'src/'+x+'.mjs'),

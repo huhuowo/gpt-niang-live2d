@@ -2,7 +2,7 @@ import {BrowserWindow,ipcMain,app,screen} from 'electron';
 import {join} from 'node:path';
 import {cpus} from 'node:os';
 import koffi from 'koffi';
-import {validOption,createRate} from './settings.mjs';
+import {validOption,createFrameMeter} from './settings.mjs';
 
 // Query only PIDs owned by this Electron app while its settings are open.
 // Windows x64 PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize, in bytes.
@@ -14,6 +14,8 @@ function counters(){
   const memory=kernel.func('int __stdcall K32GetProcessMemoryInfo(intptr_t, void *, uint32_t)');
   const times=kernel.func('int __stdcall GetProcessTimes(intptr_t, void *, void *, void *, void *)');
   const cores=cpus().length;
+  const info=Buffer.alloc(96),buf=Buffer.alloc(32);
+  const exit=buf.subarray(8),kernelTime=buf.subarray(16),userTime=buf.subarray(24);
   let last=new Map(),at=0;
   return ()=>{
     const now=performance.now(),next=new Map();
@@ -22,11 +24,11 @@ function counters(){
       const handle=open(0x1000,0,pid);
       if(!handle){valid=complete=false;continue;}
       try{
-        const info=Buffer.alloc(96),buf=Buffer.alloc(32);
+        info.fill(0);
         info.writeUInt32LE(96);
         if(memory(handle,info,96)&&info.readBigUInt64LE(80)>0n)total+=Number(info.readBigUInt64LE(80));
         else complete=false;
-        if(!times(handle,buf,buf.subarray(8),buf.subarray(16),buf.subarray(24))){valid=false;continue;}
+        if(!times(handle,buf,exit,kernelTime,userTime)){valid=false;continue;}
         const time=Number(buf.readBigUInt64LE(16)+buf.readBigUInt64LE(24));
         if(last.has(pid))ticks+=Math.max(0,time-last.get(pid));
         next.set(pid,time);
@@ -39,7 +41,11 @@ function counters(){
 }
 
 export function createPanel({here,adapter,read,apply,visible,request,preview,hiddenReason}){
-  let panel=null,timer,rate,sample,fps,low;
+  let panel=null,timer,followup,sample,usage;
+  const meter=createFrameMeter(request,frames=>{
+    if(!timer||!panel||panel.isDestroyed())return;
+    panel.webContents.send('panel:stats',{...usage,...frames,adapter:adapter(),reason:hiddenReason?.()});
+  });
   const check=e=>{
     if(!panel||panel.isDestroyed()||e.sender!==panel.webContents||e.senderFrame!==e.sender.mainFrame)
       throw Error('unavailable');
@@ -55,19 +61,39 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
     if(panel&&!panel.isDestroyed()&&e.sender===panel.webContents&&['scale','bubbleScale','trim','lens'].includes(key)&&validOption(key,value)&&!read().loading)preview(key,value);
   });
   const stop=()=>{
-    clearInterval(timer);timer=rate=sample=null;fps=low=null;
+    clearInterval(timer);clearTimeout(followup);
+    timer=followup=sample=usage=null;meter.reset();
   };
-  const stats=()=>{
-    if(!panel||panel.isDestroyed()||!timer)return;
-    let usage={memory:null,cpu:null};
-    try{usage=sample();}catch{}
-    panel.webContents.send('panel:stats',{...usage,adapter:adapter(),visible:visible(),reason:hiddenReason?.(),fps:visible()?fps:0,low:visible()?low:null});
-    if(visible())request();
-    else {rate=createRate();fps=low=null;}
-  };
+  function resources(){
+    try{sample??=counters();usage=sample();}
+    catch{usage={memory:null,cpu:null};}
+  }
+  function stats(){
+    if(!timer||!panel||panel.isDestroyed())return;
+    clearTimeout(followup);
+    resources();
+    meter.sample(visible());
+  }
+  function reset(){
+    clearTimeout(followup);
+    meter.reset();
+    if(!timer)return;
+    timer.refresh();
+    meter.sample(visible());
+  }
+  function frames(value){
+    if(!timer||!visible()||!meter.frames(value))return;
+    // Establish an FPS reading soon after a new baseline, including when
+    // the automatic frame limit changes while opening the settings panel.
+    clearTimeout(followup);
+    followup=setTimeout(()=>{if(timer)meter.sample(visible());},250);
+  }
   function start(){
     if(timer||!panel)return;
-    rate=createRate();sample=counters();timer=setInterval(stats,1000);stats();
+    const current=timer=setInterval(stats,1000);
+    meter.sample(visible());
+    // Let the initial renderer request leave before binding the native counters.
+    setImmediate(()=>{if(timer===current)resources();});
   }
   function open({inactive=false}={}){
     if(panel){
@@ -97,7 +123,7 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
   }
   return {open,close:()=>panel?.close(),
     change(){if(panel&&!panel.isDestroyed())panel.webContents.send('panel:change',read());},
-    frames({count,now,low:current}){if(rate){fps=rate(count,now);low=current;}},
+    frames,reset,
     get sampling(){return !!timer;}
   };
 }

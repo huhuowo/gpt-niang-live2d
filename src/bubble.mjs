@@ -49,9 +49,17 @@ export function createBubble(send){
         transform:'translate('+((fit?.dx||0)*.87)+'px,'+(fit?.dy||0)+'px)'});
       // Keep the original breaks, with breathing room around short bold lines.
       const preferred=fit?Math.min(25,Math.round(fit.size*.87)):24;
-      for(let size=preferred;size>=6;size--){
-        quote.style.fontSize=size+'px';
-        if(fit||(quote.scrollHeight<=110&&quote.scrollWidth<=width))break;
+      quote.style.fontSize=preferred+'px';
+      if(!fit&&(quote.scrollHeight>110||quote.scrollWidth>width)){
+        // Custom long lines only. The known edition keeps its measured breaks.
+        let lo=6,hi=preferred-1;
+        while(lo<hi){
+          const mid=Math.ceil((lo+hi)/2);
+          quote.style.fontSize=mid+'px';
+          if(quote.scrollHeight<=110&&quote.scrollWidth<=width)lo=mid;
+          else hi=mid-1;
+        }
+        quote.style.fontSize=lo+'px';
       }
     }else{
       scene.removeAttribute('style');
@@ -86,7 +94,7 @@ export function createBubble(send){
     const opening=!mode,changing=mode!==data.mode||switchTimer||
       (mode==='quote'&&data.revision!==revision);
     revision=data.revision;
-    mode=data.mode;card.hidden=false;place(box);
+    mode=data.mode;card.hidden=false;if(opening)place(box);
     clearTimeout(switchTimer);switchTimer=null;
     if(opening){paint(data);transition(true);}
     else if(changing){

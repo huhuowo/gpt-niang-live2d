@@ -26,7 +26,7 @@ export function createContour(manifest,textures,renderer){
       uv[i]=(base[i]-b.x)*tex.w/b.w;
       uv[i+1]=(base[i+1]-b.y)*tex.h/b.h;
     }
-    layers.push({id,uv,tris,tex,screen:new Float32Array(base.length)});
+    layers.push({id,uv,tris,tex,p:points.deformed,screen:new Float32Array(base.length)});
   }
   const {canvasWidth:w,canvasHeight:h}=manifest;
   if(!layers.length)return null;
@@ -34,10 +34,9 @@ export function createContour(manifest,textures,renderer){
     const out=new Uint8Array(N*N);
     const sy=N*view.zoom*Math.min(1/(ratio*w),1/h),sx=sy*ratio;
     const ox=(N*(1+view.panX)-w*sx-1)/2,oy=(N*(1-view.panY)-h*sy-1)/2;
-    for(const {id,uv,tris,tex,screen} of layers){
+    for(const {id,uv,tris,tex,p,screen} of layers){
       const opacity=renderer.getPartLiveOpacity(id);
       if(!(opacity>.03))continue;
-      const p=renderer.getPartPositions(id).deformed;
       let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
       for(let i=0;i<p.length;i+=2){
         const x=screen[i]=p[i]*sx+ox,y=screen[i+1]=p[i+1]*sy+oy;

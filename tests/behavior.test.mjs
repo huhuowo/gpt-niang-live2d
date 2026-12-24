@@ -1,6 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createActing,createPursuit,createNap,createSway,createWings,drowsy} from '../src/behavior.mjs';
+import {createReturnGreeting,arrivalGaze,createActing,createPursuit,createNap,createSway,createWings,drowsy} from '../src/behavior.mjs';
+
+test('arrival yields to a real target, stays within the gaze envelope and finishes once',()=>{
+  const center={x:0,y:0};
+  assert(arrivalGaze(center,0).y>0&&arrivalGaze(center,450).y<0);
+  for(const x of [-1,-.4,0,.7,1])for(const y of [-1,-.6,0,.5,1]){
+    const p={x,y};
+    for(let t=0;t<1190;t+=11){
+      const q=arrivalGaze(p,t);
+      assert(Math.abs(q.x)<=1&&Math.abs(q.y)<=1);
+      if(Math.abs(x)===1)assert.equal(q.x,x);
+      if(Math.abs(y)===1)assert.equal(q.y,y);
+    }
+    assert.equal(arrivalGaze(p,1200),p);
+  }
+});
+
+test('only a long absence earns one greeting, never queued during work or sleep',()=>{
+  const greet=createReturnGreeting();
+  assert(!greet(0,true,true));
+  assert(!greet(100,false,true)&&!greet(1000,true,true));
+  assert(!greet(1100,false,true)&&!greet(91000,true,false));
+  assert(!greet(150000,true,true));
+  assert(!greet(151000,false,true)&&greet(211000,true,true));
+  assert(!greet(240000,false,true)&&!greet(310000,true,true));
+  assert(!greet(350000,false,false)&&!greet(550000,true,true));
+  assert(!greet(560000,false,true)&&greet(620000,true,true));
+});
 
 test('a dropped frame never teleports gaze, and a replacement goal wins immediately',()=>{
   const follow=createPursuit();

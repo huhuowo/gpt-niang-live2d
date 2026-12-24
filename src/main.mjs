@@ -15,7 +15,7 @@ const excitement=createExcitement(),stroke=createStroke();
 let starsUntil=0;
 import {createDesktop,watchKeyboardIdle} from './desktop.mjs';
 import {cue} from './interaction.mjs';
-import {createNap} from './behavior.mjs';
+import {createNap,createReturnGreeting} from './behavior.mjs';
 import {inspectSource,loadPack} from './packs.mjs';
 import {watchSignals} from './signals.mjs';
 import {readQuota,stopQuota} from './usage.mjs';
@@ -121,10 +121,10 @@ const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes
 let adapter='',sampling=false;
 const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra}),
   hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待 Codex 前台':'隐藏停绘',
-  apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:()=>send('meter')});
+  apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:id=>send('meter',id)});
 const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
   readLines(join(root,'upstream','windows-js','assets','quotes.json'))],bench?()=>0:Math.random);
-const nap=createNap();
+const nap=createNap(),greet=createReturnGreeting();
 let lastDoze=0,headEntered=false,quietSince=0;
 let activeHandle=0,lastBounds=null;
 let keyboardOff=null,previewUntil=0;
@@ -227,7 +227,10 @@ function syncWindow(){
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
   if(visible){lastCursor='';checkPointer();win.showInactive();if(s.followHost&&!panel.sampling)win.moveTop();}else {press=null;hit(false);win.hide();}
-  send('run',visible);
+  send('run',visible);panel.reset();
+  const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
+  if(greet(performance.now(),visible,eligible&&(!visible||(
+     !nap.asleep&&lastDoze<12&&work==='idle'&&!previewUntil&&scene.collapsed&&!panel.sampling))))send('invite');
   timer=visible?setTimeout(poll,14):null;
 }
 function hit(value){
@@ -328,7 +331,7 @@ async function reload(next={}){
   isAstra=createHash('sha256').update(JSON.stringify(pack.rig)).digest('hex')==='ca89818277140c5ce55c7927787079b004618ac47dc72e3b658aca245452aa06';
   if(isAstra)credit='人设原案 ZipZipPipe · 模型 Sonata1015 · 个人非商业用途';
   const mounted=ready;
-  ready=false;failed=false;draw=false;mask=null;press=null;lastCursor='';
+  ready=false;failed=false;draw=false;panel.reset();mask=null;press=null;lastCursor='';
   desktop.setMusicEnabled(false);hit(false);frame=getFrame();position();
   if(mounted)send('reload');
   else {card=null;win.hide();await win.loadFile(join(here,'index.html'));}
@@ -443,7 +446,9 @@ function view(settings=framing(s)){
 ipcMain.handle('load',e=>{
   if(e.sender!==win.webContents||!packPending)throw Error('no selection');
   const pack=packPending;packPending=null;
-  return {pack,fastGpu:preferDiscrete,
+  return {pack,fastGpu:preferDiscrete,detail:bench&&process.argv.includes('--detail'),
+    arrival:!(bench&&process.argv.includes('--no-arrival')),
+    testVisit:bench&&process.argv.includes('--visits'),
     noMSAA:isAstra&&!(bench&&process.argv.includes('--msaa')),
     target:bench&&process.argv.includes('--fps50')?50:0,clicks:clickPayload(),geometry:geo,zoom:view().zoom,bench,mode:s.mode,astra:isAstra,features:features(s),legacy:bench&&process.argv.includes('--before')};
 });
@@ -571,9 +576,9 @@ app.whenReady().then(async()=>{
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.setIgnoreMouseEvents(true,{forward:true});
   if(bench){
-    const output=process.argv.includes('--motion-v5')?join(root,'artifacts','motion-v5'):process.argv.includes('--motion-v4')?join(root,'artifacts','motion-v4'):process.argv.includes('--motion-v3')?join(root,'artifacts','motion-v3'):
+    const output=process.argv.includes('--motion-v6')?join(root,'artifacts','motion-v6'):process.argv.includes('--motion-v5')?join(root,'artifacts','motion-v5'):process.argv.includes('--motion-v4')?join(root,'artifacts','motion-v4'):process.argv.includes('--motion-v3')?join(root,'artifacts','motion-v3'):
       process.argv.includes('--motion-v2')?join(root,'artifacts','motion-v2'):join(root,'artifacts');
-    const scenario=process.argv.includes('--social')?'social':process.argv.includes('--cost4')?'cost4':process.argv.includes('--acting-test')?'acting':process.argv.includes('--pixels')?'pixels':measure?(process.argv.includes('--panel-cost')?'panel':process.argv.includes('--reverse')?'reverse':'measure'):
+    const scenario=process.argv.includes('--visits')?'visits':process.argv.includes('--social')?'social':process.argv.includes('--cost4')?'cost4':process.argv.includes('--acting-test')?'acting':process.argv.includes('--pixels')?'pixels':measure?(process.argv.includes('--panel-cost')?'panel':process.argv.includes('--reverse')?'reverse':'measure'):
       process.argv.includes('--before')?'before':process.argv.includes('--current')?'current':
       process.argv.includes('--look')?'looks':process.argv.includes('--pacing')?'pacing':'regression';
     const dir=join(output,scenario);

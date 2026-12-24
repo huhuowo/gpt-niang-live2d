@@ -3,6 +3,15 @@ import {moods,expression} from './expressions.mjs';
 const smooth=n=>{const t=Math.min(1,Math.max(0,n));return t*t*(3-2*t);};
 const neutral=k=>k==='ParamEyeLOpen'||k==='ParamEyeROpen'?1:0;
 
+// One soft settling motion on entrance. Exercise both pitches through the
+// real solver without rendering throwaway frames or changing the mesh.
+export function arrivalGaze(cursor,age){
+  if(age<0||age>=1190)return cursor;
+  const t=age/1190,weight=1-smooth(t);
+  const x=weight*.38*Math.sin(.63+2*Math.PI*t),y=weight*.6*Math.cos(7.95*t);
+  return {x:cursor.x+(1-Math.abs(cursor.x))*x,y:cursor.y+(1-Math.abs(cursor.y))*y};
+}
+
 // Bound travel only on large jumps. Small movements reach the existing
 // eye, neck and shoulder filters immediately. Never replay stale positions.
 export function createPursuit(){
@@ -53,6 +62,24 @@ export function createActing(){
   return {quote,apply,mix,interrupt,
     clear(){mood=last=from=null;},
     get pending(){return !!mood;}};
+}
+
+// Only a genuine absence counts. Brief Alt+Tabs, manual pause and busy
+// returns consume no animation or timer. Never replay a missed greeting.
+export function createReturnGreeting(){
+  let left=null,last=-Infinity;
+  return (now,visible,eligible)=>{
+    if(!visible){
+      if(eligible)left??=now;
+      else left=null;
+      return false;
+    }
+    const away=left==null?0:now-left;
+    left=null;
+    if(!eligible||away<60000||now-last<300000)return false;
+    last=now;
+    return true;
+  };
 }
 
 export function createNap(now=performance.now(),random=Math.random){

@@ -1,13 +1,13 @@
 // The caller owns the timer. All timestamps are monotonic milliseconds.
 export function createScheduler() {
   let lastActivity, busyUntil = -Infinity;
-  let previous = null, due = null, rate = 0;
+  let previous = null, due = null, rate = 0, missed = false;
 
   function reset(now) {
     lastActivity = now;
     busyUntil = -Infinity;
     previous = due = null;
-    rate = 0;
+    rate = 0;missed = false;
   }
 
   function wake(now, ms = 680) {
@@ -51,6 +51,7 @@ export function createScheduler() {
     const cap = Math.min(250, Math.max(25, 1.25 * period));
     const dt = Math.max(1, Math.min(elapsed, cap)) / 1000;
     previous = now;
+    if(rate!==hz)missed=false;
     rate = hz;
     return { hz, dt, late };
   }
@@ -61,8 +62,12 @@ export function createScheduler() {
     // Rebase here as well so it isn't charged a second time as timer jitter.
     if (finished > due) {
       const overrun = finished - due;
-      due = finished + (overrun > 250 / rate ? 8 : 1);
-    }
+      // Give one-off stalls a short recovery gap. During sustained
+      // overload keep yielding to input and the compositor.
+      const gap = missed || rate < 50 ? 8 : 3;
+      due = finished + (overrun > 250 / rate ? gap : 1);
+      missed = true;
+    } else missed = false;
     return Math.max(1, due - finished);
   }
 

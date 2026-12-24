@@ -23,9 +23,46 @@ export function validOption(key,value){
 }
 export function createRate(){
   let last=null;
-  return (n,now)=>{
-    const hz=last&&now>last.now&&n>=last.n?(n-last.n)*1000/(now-last.now):null;
-    last={n,now};
-    return hz;
+  return (n,now,epoch=0,hz=0)=>{
+    if(!Number.isSafeInteger(n)||n<0||!Number.isFinite(now))return null;
+    // Equal target rates can still be separated by a hide or a brief idle tier.
+    // Never drop a long interval just because the renderer was late.
+    const same=last&&last.epoch===epoch&&last.hz===hz;
+    const fps=same&&now>last.now&&n>=last.n?(n-last.n)*1000/(now-last.now):null;
+    last={n,now,epoch,hz};
+    return fps;
   };
+}
+
+// Keep request IDs unique across minimization, reload and reopening. A
+// diagnostic meter request from another consumer must not affect the panel.
+export function createFrameMeter(request,publish){
+  let serial=0,pending=0,rate=null;
+  function reset(){
+    pending=0;rate=null;
+  }
+  function sample(visible){
+    if(!visible){
+      reset();publish({visible:false,fps:0,low:null});
+      return;
+    }
+    if(!rate||pending)publish({visible:true,fps:null,low:null});
+    rate??=createRate();
+    pending=++serial;
+    request(pending);
+  }
+  function frames(value){
+    if(!pending||value?.id!==pending)return false;
+    pending=0;
+    const {count,now,epoch,hz,low}=value;
+    if(!Number.isSafeInteger(epoch)||!Number.isFinite(hz)||hz<=0||
+       !Number.isSafeInteger(count)||count<0||!Number.isFinite(now)){
+      reset();publish({visible:true,fps:null,low:null});
+      return false;
+    }
+    const fps=rate(count,now,epoch,hz);
+    publish({visible:true,fps,low:Number.isFinite(low)&&low>=0?low:null});
+    return fps===null;
+  }
+  return {sample,frames,reset};
 }
