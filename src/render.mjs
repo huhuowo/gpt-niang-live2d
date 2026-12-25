@@ -26,6 +26,7 @@ mask.width=mask.height=104;
 const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
+let eyeIntent,drawnPose,stateFrame=0,motionMs=0;
 class SourceRenderer extends Live2DWebGLRenderer{
   shutLineY(left,x,open){
     const nativeY=super.shutLineY(left,x,open);
@@ -44,7 +45,8 @@ class SourceRenderer extends Live2DWebGLRenderer{
     // original camera in the player and apply the crop to the viewport only.
     const view=trimmedView(profile.view,height/width);
     if(data.detail)stageStart=performance.now();
-    const pose=profile.actions.astra?winkLids(params):params;
+    const pose=profile.actions.astra?winkLids(params,eyeIntent):params;
+    drawnPose=pose;
     super.render(pose,{...opts,...view},{width,height});
     if(data.detail)paintTime=performance.now()-stageStart;
   }
@@ -173,7 +175,8 @@ function draw(){
   const now=performance.now(),elapsed=now-stateAt;
   // A repeated pose gets the interaction rate without restarting the idle clock.
   const waiting=state==='waiting'&&profile.actions.astra?waitingFrame(elapsed):null;
-  const {hz,dt,late}=clock.begin(now,{frameLimit:features.frameLimit,adaptive:features.adaptive&&!waiting?.moving,
+  const {hz,dt,late,motionDt}=clock.begin(now,{motionAgeMs:waiting?.moving?elapsed:0,
+    frameLimit:features.frameLimit,adaptive:features.adaptive&&!waiting?.moving,
     saver:saver&&!waiting?.moving,saverHz:budget.saver,sleeping:state==='sleep'&&elapsed>1400,
     active:now<expressUntil||state==='done'||state==='thinking'&&elapsed>=14500&&(elapsed-14500)%23800<2800});
   // Collect the previous read before queuing a fresh set of draw calls.
@@ -220,7 +223,11 @@ function draw(){
   player.setCursor(action.x,action.y);
   player.clearParamOverrides();player.setParams(action.pose);
   if(data.detail)meshTime=0;
-  const p=player.step(dt,now/1000);frames++;
+  eyeIntent=action.pose;
+  player.step(motionDt,now/1000);frames++;
+  eyeIntent=null;
+  // A blink may have been adjusted after the solver and before drawing.
+  const p=drawnPose;
   const drawn=performance.now();
   // Never label deliberate slow idle frames as missed interactive frames.
   if(hz!==measuredRate){stamp=0;measuredRate=hz;epoch++;}
@@ -229,7 +236,7 @@ function draw(){
     slowFrames.push([frames,drawn-lastFrame,prevEnd-lastFrame,late,drawn-beforeStep,meshTime,paintTime-meshTime]
       .map(x=>Math.round(x*100)/100));
   }
-  if(bench){steps.push(drawn-beforeStep);waits.push(late);if(lastFrame)intervals.push(drawn-lastFrame);lastFrame=drawn;}
+  if(bench){motionMs+=motionDt*1000;steps.push(drawn-beforeStep);waits.push(late);if(lastFrame)intervals.push(drawn-lastFrame);lastFrame=drawn;}
   // Astra's CPU contour is available before we first show the window.
   // Only screenshot checks need a synchronous readback as a reference.
   if(snapshot||lastMask<0&&!contour)silhouette(now);
@@ -243,7 +250,7 @@ function draw(){
   if(bench)masks.push(beforeStep-now+performance.now()-drawn);
   if(snapshot){
     const eyes=onScreen(player.renderer,profile);
-    send('shot',{id:snapshot,maskDrift,png:stage.toDataURL(),width:stage.width,height:stage.height,x:p.ParamAngleX,y:p.ParamAngleY,eyeY:p.ParamEyeBallY,
+    send('shot',{id:snapshot,elapsed,stateFrames:frames-stateFrame,motionMs,maskDrift,png:stage.toDataURL(),width:stage.width,height:stage.height,x:p.ParamAngleX,y:p.ParamAngleY,eyeY:p.ParamEyeBallY,
       lift:wings.lift,fold:wings.fold,state,hz,checking:!!checking,stretch,cheek:p.ParamCheek,bodyX:p.ParamBodyPosX,bodyY:p.ParamBodyPosY,bodyRoll:p.ParamBodyAngleZ,
       eyeU:eyes.eyeU,eyeV:eyes.eyeV,
       proportions:profile.actions.astra?proportions(player.renderer):null,
@@ -352,6 +359,7 @@ function update(kind,value){
     if(value!=='thinking'&&value!=='waiting')startedWork=null;
     acting.interrupt(now);sway.reset();visit.reset();gesture=null;starAt=turnAt=quotaAt=-Infinity;
     if(state==='sleep'&&value==='idle'&&features.companion)companion.event('wake',now);
+    stateFrame=frames;motionMs=0;
     wingAt=stretch?now:-Infinity;state=value;stateAt=now;wake(state==='done'?3500:state==='sleep'?1450:1200);
   }
   if(kind==='gesture'&&state==='idle'){

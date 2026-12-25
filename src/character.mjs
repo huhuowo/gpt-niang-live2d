@@ -23,9 +23,18 @@ export function blinkLine(nativeY,lowerY,smile){
   return lowerY+(nativeY-lowerY)*(.04+.96*t*t*(3-2*t));
 }
 
-// Only the closing side of a wink needs less cheek lift. Preserve the input
-// object shared with the solver and the natural pose of the other eye.
-export function winkLids(p){
+// The solver multiplies both eyelids by the same automatic blink. Preserve
+// deliberate asymmetry (wink, peek, staggered wake) without pausing its clock.
+// Fade in as the two lids diverge. Never feed these values back into physics.
+export function winkLids(p,intent){
+  const l=intent?.ParamEyeLOpen,r=intent?.ParamEyeROpen;
+  if(Number.isFinite(l)&&Number.isFinite(r)&&l!==r&&
+    (p.ParamEyeLOpen!==l||p.ParamEyeROpen!==r)){
+    const u=clamp(Math.abs(l-r)/.32,0,1),w=u*u*(3-2*u);
+    p={...p,ParamEyeLOpen:p.ParamEyeLOpen*(1-w)+l*w,
+      ParamEyeROpen:p.ParamEyeROpen*(1-w)+r*w};
+  }
+  // Only the closing side needs less cheek lift.
   const gap=p.ParamEyeLOpen-p.ParamEyeROpen;
   if(!gap)return p;
   const key=gap>0?'ParamEyeRSmile':'ParamEyeLSmile';

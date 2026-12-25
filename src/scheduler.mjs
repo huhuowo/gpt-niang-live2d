@@ -23,7 +23,7 @@ export function createScheduler() {
   }
 
   function begin(now, { running = true, frameLimit = 60, adaptive = true,
-    saver = false, saverHz = 8, sleeping = false, active = false } = {}) {
+    saver = false, saverHz = 8, sleeping = false, active = false, motionAgeMs = 0 } = {}) {
     if (!running) {
       reset();
       return { hz: 0, dt: 0, late: 0 };
@@ -53,7 +53,12 @@ export function createScheduler() {
     previous = now;
     if(rate!==hz)missed=false;
     rate = hz;
-    return { hz, dt, late };
+    // A timed pose can fall behind its expression on a slow renderer. Only
+    // the player's motion may catch up, never input or the sleep timer.
+    // Cap at one supported player step, even on a long main thread stall.
+    const motionDt = motionAgeMs > 0
+      ? Math.max(dt, Math.min(elapsed, motionAgeMs, 100) / 1000) : dt;
+    return { hz, dt, late, motionDt };
   }
 
   function delay(finished) {

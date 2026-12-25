@@ -109,6 +109,39 @@ test('low frame rates integrate actual elapsed time, with capped steps on wake a
   }
 });
 
+test('waiting catches up under stalls without speeding up normal input or replaying hidden time', () => {
+  const clock = createScheduler();
+  clock.begin(0);
+  const early = clock.begin(120, { motionAgeMs: 30 });
+  close(early.dt, .025);
+  close(early.motionDt, .030);
+  const late = clock.begin(245, { motionAgeMs: 155 });
+  close(late.dt, .025);
+  close(late.motionDt, .100);
+  close(clock.begin(370).motionDt, .025);
+  clock.reset(91000);
+  close(clock.begin(91000, { motionAgeMs: 90630 }).motionDt, 1 / 60);
+});
+
+test('thinking to waiting clears one degree by 640 ms even at five frames per second', () => {
+  for (const fps of [5, 6, 8, 10, 15, 30, 50, 60]) {
+    const clock = createScheduler();
+    clock.begin(0);
+    let pitch = -16.74;
+    for (let i = 1; i * 1000 / fps <= 640; i++) {
+      const age = i * 1000 / fps;
+      const { dt, motionDt } = clock.begin(age, { motionAgeMs: age });
+      if (fps >= 50) close(dt, motionDt);
+      const t = Math.min(1, age / 380);
+      const goal = 2.16 + 1.8 * t * t * (3 - 2 * t);
+      const gain = 1 - Math.exp(-8 * motionDt);
+      assert.ok(gain > 0 && gain < .56);
+      pitch += (goal - pitch) * gain;
+    }
+    assert.ok(pitch > 1 && pitch <= 3.96, fps + ' fps, pitch ' + pitch);
+  }
+});
+
 test('timer rounding does not drift, long timer stalls restart the frame budget', () => {
   const clock = createScheduler();
   let now = 0;

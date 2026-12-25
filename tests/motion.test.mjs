@@ -41,6 +41,33 @@ test('only the closing side of a wink relaxes, with no solver feedback',()=>{
     assert.equal(winkLids(p),p);
   }
 });
+test('an automatic blink cannot erase a wink, peek or wake on either side',()=>{
+  for(const [open,shut] of [[1,0],[.75,.09],[.96,.04],[.09,.75],[0,1]]){
+    const intent=Object.freeze({ParamEyeLOpen:open,ParamEyeROpen:shut});
+    for(const multiplier of [0,.03,.5,1]){
+      const solved=Object.freeze({ParamEyeLOpen:open*multiplier,ParamEyeROpen:shut*multiplier,
+        ParamMouthForm:.8,ParamAngleY:-4});
+      const out=winkLids(solved,intent);
+      assert.equal(out.ParamEyeLOpen,open);
+      assert.equal(out.ParamEyeROpen,shut);
+      assert.equal(out.ParamMouthForm,.8);
+      assert.equal(out.ParamAngleY,-4);
+    }
+  }
+});
+test('ordinary automatic blinks survive and the transition to a wink stays continuous',()=>{
+  const blink=Object.freeze({ParamEyeLOpen:0,ParamEyeROpen:0});
+  for(const open of [0,.5,1,1.12])
+    assert.equal(winkLids(blink,{ParamEyeLOpen:open,ParamEyeROpen:open}),blink);
+  assert.equal(winkLids(blink,{}),blink);
+  let prev=0;
+  for(let i=0;i<=100;i++){
+    const out=winkLids(blink,{ParamEyeLOpen:1,ParamEyeROpen:1-i/100});
+    assert(out.ParamEyeLOpen>=prev&&out.ParamEyeLOpen-prev<.05);
+    prev=out.ParamEyeLOpen;
+  }
+  assert.equal(prev,1);
+});
 test('small opening differences do not switch a smile to a wink in one step',()=>{
   let prev=1;
   for(let i=0;i<=100;i++){
