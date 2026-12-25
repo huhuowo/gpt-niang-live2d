@@ -191,6 +191,18 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     assert.equal(before.autoStart,true);
     await toggle('autoStart');await toggle('autoStart');
     log.panel.autoStart=(await read()).autoStart;
+    assert.equal(before.autoUpdate,true);
+    assert.equal((await toggle('autoUpdate')).autoUpdate,false);
+    assert.equal((await toggle('autoUpdate')).autoUpdate,true);
+    log.panel.autoUpdate=true;
+    if(!before.followHost){
+      await toggle('followHost');
+      // Capture an actual tracking interval, including the rolling 1% low.
+      await phase('panel-follow',2600,t=>send('cursor',{x:.6*Math.sin(t/480),y:.15,inside:true}));
+      writeFileSync(join(dir,mode+'-follow-panel.png'),(await box.webContents.capturePage()).toPNG());
+      send('cursor',{x:0,y:0,inside:false});
+      await toggle('followHost');
+    }
     async function trim(value,id){
       await ui("(()=>{const el=document.getElementById('trim');el.value="+value+";el.dispatchEvent(new Event('change'));})()");
       await sleep(140);assert.equal((await read()).trim,value);
@@ -245,8 +257,13 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     await ui("document.getElementById('cancelReset').click()");
     assert.equal((await read()).frameLimit,50);
     await ui("document.getElementById('reset').click();document.getElementById('confirmReset').click()");
-    await sleep(180);
+    // Restoring lite -> full reloads the model asynchronously. Wait for
+    // the same enabled controls the user sees before reading the result.
+    const finished=()=>ui("!document.getElementById('controls').disabled");
+    for(let i=0;i<260&&!await finished();i++)await sleep(35);
+    assert(await finished(),'reset did not finish');
     const restored=await read();
+    assert.equal(restored.loading,false);
     assert.equal(restored.frameLimit,60);assert.equal(restored.stars,true);
     assert.equal(restored.mode,'full');
     log.panel.restore=true;

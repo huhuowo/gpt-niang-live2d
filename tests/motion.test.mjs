@@ -6,10 +6,30 @@ import {locationSettings,drag,locate} from '../src/position.mjs';
 import {Scene} from '../lib/src/core/scene.mjs';
 import {adaptRig,desktopMesh} from '../src/legacy.mjs';
 import {initialSettings,resized} from '../src/position.mjs';
-import {budgets} from '../src/motion.mjs';
+import {astraTextureLimits,budgets} from '../src/motion.mjs';
 import {createAttention,createStroke} from '../src/attention.mjs';
 
 const rig={canvasWidth:1000,canvasHeight:1000,eyeLCenter:[530,270],eyeRCenter:[470,270],head9Axis:{}};
+test('full uses two samples per screen axis at desktop size; lite keeps its old budget',()=>{
+  const frame={left:0,top:0,right:2194,bottom:1180};
+  for(const [scale,wide,full,lite] of [[.85,true,792,424],[1,true,932,496],[2,false,1456,640]]){
+    const {girl}=locate({...locationSettings(),scale,trim:3},frame,wide).geometry;
+    assert.equal(resolution('full',girl.width,1.75),full);
+    assert.equal(resolution('lite',girl.width,1.75),lite);
+  }
+  assert.equal(resolution('full',500,3),1536);
+  assert.equal(resolution('full',110,1),448);
+});
+test('Astra bounds limit redundant texture density using the largest visible sibling',()=>{
+  const parts=[{src:'face',bounds:{w:204,h:265}},{src:'face',bounds:{w:130,h:160}},
+    {src:'face',visible:false,bounds:{w:1600,h:1000}},
+    {src:'hair',bounds:{w:640,h:1100}},{src:'neck',bounds:{w:86,h:95}}];
+  const caps=astraTextureLimits(parts);
+  assert.equal(caps.get('face'),530);
+  assert.equal(caps.get('neck'),256);
+  assert.equal(caps.get('hair'),1536);
+  assert.deepEqual(caps,astraTextureLimits(parts.reverse()));
+});
 test('blink closes from above, preserving the lower contour and smile transition',()=>{
   for(const [axis,rim] of [[16,30],[24,32],[14,12]]){
     assert.equal(blinkLine(axis,NaN,0),axis);

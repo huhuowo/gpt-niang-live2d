@@ -101,7 +101,7 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
       panel.show();panel.focus();return panel;
     }
     const area=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width:460,height:Math.min(830,area.height-52),
+    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width:460,height:Math.min(868,area.height-52),
       useContentSize:true,autoHideMenuBar:true,resizable:false,show:false,backgroundColor:'#100e17',
       webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'panel-preload.cjs')}});
     panel.removeMenu();

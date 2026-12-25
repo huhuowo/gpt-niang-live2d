@@ -22,12 +22,12 @@ test('one idle setting represents all existing power choices without ambiguous s
   for(const value of ['adaptive','saver','constant'])assert.equal(idleMode(idleFlags(value)),value);
   for(const value of [true,'on',undefined,''])assert.throws(()=>idleFlags(value));
 });
-test('restore defaults keeps the model, anchor, position and startup preference',()=>{
+test('restore defaults keeps the model, anchor, position, startup and update preferences',()=>{
   const saved={...locationSettings({scale:1.2,side:'right',anchor:'right',right:38,bottom:10}),
-    model:'local pack',mode:'lite',autoStart:false,followHost:false,followMouse:false,showTray:true,
+    model:'local pack',mode:'lite',autoStart:false,autoUpdate:false,followHost:false,followMouse:false,showTray:true,
     autoQuoteEnabled:true,bubbleFit:'manual',frameLimit:50,stars:false,zoom:2.25,saver:true,soundOn:false};
   const restored=restoredSettings(saved);
-  for(const name of ['model','side','anchor','right','autoStart'])assert.equal(restored[name],saved[name]);
+  for(const name of ['model','side','anchor','right','autoStart','autoUpdate'])assert.equal(restored[name],saved[name]);
   assert.equal(restored.scale,.85);assert.equal(restored.bubbleScale,.65);
   assert.equal(restored.mode,'full');assert.equal(restored.frameLimit,60);
   assert.equal(restored.zoom,undefined);assert.equal(restored.autoQuoteEnabled,false);
@@ -37,6 +37,18 @@ test('restore defaults keeps the model, anchor, position and startup preference'
   assert.deepEqual(restoredSettings(restored),restored);
   assert(validOption('resetDefaults',true)&&!validOption('resetDefaults','true'));
   assert.equal(saved.mode,'lite');
+});
+test('automatic updates default on, accept booleans only and expose a read-only runtime status',()=>{
+  assert.equal(panelState({},{}).autoUpdate,true);
+  for(const value of [undefined,null,false,true,'true','false',0,1,{}]){
+    assert.equal(panelState({autoUpdate:value},{}).autoUpdate,value!==false);
+    assert.equal(validOption('autoUpdate',value),typeof value==='boolean');
+    assert(!('autoUpdate' in features({autoUpdate:value})));
+  }
+  assert.equal(panelState({updateStatus:'old'},{}).updateStatus,'');
+  assert.equal(panelState({},{updateStatus:{private:true}}).updateStatus,'');
+  assert.equal(panelState({},{updateStatus:'已准备好'}).updateStatus,'已准备好');
+  assert(!validOption('updateStatus','已准备好')&&!validOption('updateStatus',true));
 });
 test('tray visibility is opt-in, strictly boolean and separate from rendering',()=>{
   assert.equal(panelState({},{}).showTray,false);
@@ -54,7 +66,7 @@ test('panel data contains only typed options, never model or account data',()=>{
   assert.equal(state.zoom,0);
   assert(!('wings' in state));
   for(const [k,v] of Object.entries(state)){
-    if(k!=='astra'&&k!=='loading'&&k!=='whole')assert(validOption(k,v),k);
+    if(!['astra','loading','whole','updateStatus'].includes(k))assert(validOption(k,v),k);
   }
   for(const pair of [['music',1],['mode','bad'],['scale',Infinity],['scale',.3],['model','file'],['__proto__',true],['astra',true]])
     assert(!validOption(...pair));
@@ -108,6 +120,18 @@ test('the panel sends numeric zoom commands and preserves disabled preferences',
     },
   }};
   await import('../src/panel.mjs');
+  assert.equal(nodes.autoUpdate.checked,true);
+  assert.equal(nodes.updateStatus.textContent,'仅稳定版 · 下次启动生效');
+  notify({...read(),updateStatus:'已准备好 <v1.2.3>'});
+  assert.equal(nodes.updateStatus.textContent,'已准备好 <v1.2.3>');
+  for(const checked of [false,true]){
+    nodes.autoUpdate.checked=checked;
+    await nodes.autoUpdate.change();
+    assert.deepEqual(calls.pop(),['autoUpdate',checked]);
+    assert.equal(nodes.autoUpdate.checked,checked);
+    assert.equal(nodes.autoStart.checked,true);
+    assert.equal(nodes.updateStatus.textContent,'仅稳定版 · 下次启动生效');
+  }
   assert.equal(nodes.showTray.checked,false);
   for(const checked of [true,false]){
     nodes.showTray.checked=checked;

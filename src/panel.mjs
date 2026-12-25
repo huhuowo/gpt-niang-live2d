@@ -56,13 +56,15 @@ function paint() {
       if (field.type === 'range') percentLabel(field);
     }
     $('sizeHint').textContent = state.bubbleFit === 'manual' ? '独立调整' : '跟随人物';
+    const status = state.updateStatus || '仅稳定版 · 下次启动生效';
+    if ($('updateStatus').textContent !== status) $('updateStatus').textContent = status;
     $('zoomWide').disabled = $('zoomWide').hidden = !state.astra;
     for (const id of ['companion', 'quotaLook', 'reactions', 'glances', 'naps']) $(id).disabled = !state.astra;
     $('followStrength').disabled = !state.astra || !state.followMouse;
     cameraHints();
     $('idleHint').textContent = state.idleMode === 'saver' ? budgets[state.mode].saver + ' FPS'
       : state.idleMode === 'constant' ? state.frameLimit + ' FPS' : '30 → 20 FPS';
-    $('modeHint').textContent = state.mode === 'lite' ? '节省显存' : '原始贴图';
+    $('modeHint').textContent = state.mode === 'lite' ? '节省显存' : '高清渲染';
   }
   busy();
 }

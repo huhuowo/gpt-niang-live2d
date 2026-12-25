@@ -31,10 +31,25 @@ function mockWindows(t, windows) {
     CloseHandle(h) { if(h===7)counts.closed++; },
     GetForegroundWindow() { return counts.foreground; },
     GetWindow(h, direction) {
+      if (direction === 3) return counts.order[counts.order.indexOf(h)-1] || 0;
       assert.equal(direction, 4);
       return windows[h]?.owner || 0;
     },
+    SetWindowPos(h, after, x, y, w, height, flags) {
+      assert.deepEqual([x,y,w,height,flags],[0,0,0,0,0x213]);
+      counts.moves.push([h,after]);
+      if (!after && counts.ignoreTop) return 1;
+      const row=windows[h], order=counts.order;
+      order.splice(order.indexOf(h),1);
+      if (after===-1) row.exStyle|=8;
+      if (after===-2) row.exStyle&=~8;
+      const index=after===-1 ? 0 : after>0 ? order.indexOf(after)+1 :
+        order.findIndex(id=>!(windows[id].exStyle&8));
+      order.splice(index,0,h);
+      return 1;
+    },
     GetWindowLongW(h, field) {
+      if (field === -16) return windows[h].style || 0;
       assert.equal(field, -20);
       return windows[h].exStyle || 0;
     },
@@ -46,6 +61,36 @@ function mockWindows(t, windows) {
     GetWindowThreadProcessId(h, out) { out[0] = windows[h]?.pid; return out[0] || 0; },
     IsWindowVisible(h) { return !windows[h].hidden; },
     IsIconic(h) { return windows[h].iconic; },
+    IsZoomed(h) { return windows[h].maximized; },
+    GetShellWindow() { return counts.shell || 0; },
+    GetClassNameW(h, out) {
+      const name = windows[h].className || 'Application';
+      out.write(name, 'utf16le');
+      return name.length;
+    },
+    MonitorFromWindow(h, flags) {
+      assert.equal(flags, 0);
+      return windows[h]?.monitor ? h : 0;
+    },
+    GetMonitorInfoW(h, out) {
+      assert.equal(out.readUInt32LE(), 40);
+      const { x, y, width, height } = windows[h].monitor;
+      [x, y, x + width, y + height, x, y, x + width, y + height - 48]
+        .forEach((v, i) => out.writeInt32LE(v, 4 + 4 * i));
+      return 1;
+    },
+    GetClientRect(h, out) {
+      const { width, height } = windows[h].client || windows[h];
+      [0, 0, width, height].forEach((v, i) => out.writeInt32LE(v, 4 * i));
+      return 1;
+    },
+    ClientToScreen(h, out) {
+      assert.equal(out.readBigInt64LE(), 0n);
+      const { x, y } = windows[h].client || windows[h];
+      out.writeInt32LE(x, 0);
+      out.writeInt32LE(y, 4);
+      return 1;
+    },
     DwmGetWindowAttribute(h, id, out) {
       const w = windows[h];
       if (id === 14) { out.writeUInt32LE(w.cloaked ? 1 : 0); return 0; }
@@ -165,6 +210,92 @@ test('hidden, cloaked, owned, tool and undersized Codex windows cannot keep the 
     windows[1] = { ...base, pid: 779002, name: 'Other.exe' };
     assert.equal(d.host(), null, 'a reused HWND is not a Codex window');
     d.dispose();
+  });
+
+test('follow only fills the gap above Codex, without changing focus or pinning the widget',
+  { skip: process.platform !== 'win32' }, t => {
+    const normal={x:20,y:20,width:800,height:480,name:'other.exe',pid:794123};
+    const windows={1:{...normal,name:'Codex.exe',pid:794124},2:{...normal,pid:process.pid},
+      3:{...normal},4:{...normal,exStyle:8},5:{...normal,hidden:true},6:{...normal}};
+    const z=mockWindows(t,windows);
+    const d=createDesktop();
+    const widget={isDestroyed:()=>false,getNativeWindowHandle:()=>Buffer.from([2,0,0,0])};
+    z.moves=[]; z.foreground=3;
+    const align=()=>d.alignHost(widget,d.host().handle);
+    for (const order of [[4,3,6,1,2],[4,2,3,6,1]]){
+      z.order=order;
+      align();
+      assert.deepEqual(z.order,[4,3,6,2,1]);
+      assert.deepEqual(z.moves.pop(),[2,6]);
+    }
+    z.order=[4,3,2,5,1];
+    for(let i=0;i<60;i++)align();
+    assert.deepEqual(z.moves,[]);
+    z.foreground=1; z.order=[4,1,2,3]; z.ignoreTop=true;
+    align();
+    assert.deepEqual(z.order,[4,2,1,3]);
+    assert.deepEqual(z.moves,[[2,0],[2,-1],[2,-2]]);
+    assert.equal(windows[2].exStyle&8,0);
+    z.moves=[];z.order=[2,4,3,1];windows[2].exStyle=8;z.foreground=3;
+    align();
+    assert.deepEqual(z.moves,[[2,-2],[2,3]]);
+    assert.deepEqual(z.order,[4,3,2,1]);
+    z.moves=[];windows[1].iconic=true;z.order=[4,3,1,2];
+    d.alignHost(widget,1);
+    d.dispose();
+    d.alignHost(widget,1);
+    assert.deepEqual(z.moves,[]);
+  });
+
+test('only another app covering the widget monitor hides it, tracking F11 without changing HWND',
+  { skip: process.platform !== 'win32' }, t => {
+    const left = { x: -2560, y: -200, width: 2560, height: 1440 };
+    const right = { x: 0, y: 0, width: 1920, height: 1080 };
+    const windows = {
+      1: { ...left, pid: 794001, name: 'Player.exe' },
+      2: { ...left, pid: process.pid, name: 'Widget.exe', monitor: left },
+      3: { ...left, pid: 794003, name: 'Codex.exe' },
+      4: { ...left, pid: 794004, name: 'ChatGPT.exe', family: 'OpenAI.Codex_2p2nqsd0c76g0' },
+      5: { ...left, pid: 794005, name: 'ChatGPT.exe', family: 'OpenAI.ChatGPT_2p2nqsd0c76g0' }
+    };
+    const calls = mockWindows(t, windows);
+    const d = createDesktop();
+    const handle = Buffer.alloc(8);
+    handle.writeBigUInt64LE(2n);
+    const widget = { isDestroyed: () => false, getNativeWindowHandle: () => handle };
+    function hides(id = 1) { calls.foreground = id; return d.otherFullscreen(widget); }
+    for (const id of [0, 2, 3, 4]) assert.equal(hides(id), false);
+    assert.equal(hides(5), true, 'ordinary ChatGPT is a separate app');
+    assert.equal(hides(), true);
+    windows[2].hidden = true;
+    const scans = calls.scans;
+    for (let i = 0; i < 20; i++) assert.equal(hides(), true);
+    assert.equal(calls.scans, scans, 'no per-frame process snapshots');
+    windows[1].client = { ...left, height: left.height - 48 };
+    assert.equal(hides(), false, 'work area or window frame alone does not suffice');
+    delete windows[1].client;
+    assert.equal(hides(), true, 'fullscreen again on the same HWND');
+    windows[2].monitor = right;
+    assert.equal(hides(), false, 'fullscreen on a different display');
+    windows[2].monitor = left;
+    calls.shell = 1;
+    assert.equal(hides(), false);
+    calls.shell = 0;
+    const original = windows[1];
+    windows[1] = { ...original, maximized: true, style: 0x81000000 };
+    assert.equal(hides(), true, 'borderless fullscreen can retain WS_MAXIMIZE');
+    for (const change of [{ maximized: true, style: 0x00c00000 }, { maximized: true, style: 0x00040000 },
+      { maximized: true, client: { ...left, height: left.height - 48 } },
+      { iconic: true }, { hidden: true }, { cloaked: true },
+      { className: 'WorkerW' }, { className: 'Progman' }, { className: 'Shell_TrayWnd' }]) {
+      windows[1] = { ...original, ...change };
+      assert.equal(hides(), false);
+    }
+    windows[1] = original;
+    assert.equal(hides(), true);
+    d.dispose();
+    assert.equal(hides(), false);
+    assert.equal(calls.scans, calls.closed);
   });
 
 test('a changing window owner during a lookup invalidates the result', () => {

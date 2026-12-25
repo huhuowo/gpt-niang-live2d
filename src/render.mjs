@@ -1,7 +1,9 @@
-import {createPlayer,parseRigManifest,Live2DWebGLRenderer,createDefaultParams,createDefaultRenderOptions} from '../node_modules/banana-live2d-player/dist/index.js';
+const installed=/\/\.niang-updates\/[^/]+\/src\/render\.mjs$/.test(import.meta.url);
+const {createPlayer,parseRigManifest,Live2DWebGLRenderer,createDefaultParams,createDefaultRenderOptions}=
+  await import(installed?'../../../node_modules/banana-live2d-player/dist/index.js':'../node_modules/banana-live2d-player/dist/index.js');
 import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
-import {animate,budgets,resolution} from './motion.mjs';
+import {animate,astraTextureLimits,budgets,resolution} from './motion.mjs';
 import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,winkLids} from './character.mjs';
 import {arrivalGaze,createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
@@ -437,6 +439,7 @@ async function start(){
   // Only the six permanently disabled Astra overlays get a transparent tile.
   // A visible sibling using the same src must keep its original pixels.
   const astra=profile.actions.astra;
+  const limits=astra&&mode==='full'?astraTextureLimits(rig.parts):null;
   function loadImage(key){
     if(cache.has(key))return cache.get(key);
     if(key===''){
@@ -445,7 +448,7 @@ async function start(){
       cache.set(key,Promise.resolve(tile));
     }else{
       if(!Object.hasOwn(images,key))throw Error('missing local texture');
-      cache.set(key,texture(images[key],budget.texture));
+      cache.set(key,texture(images[key],limits?.get(key)??budget.texture));
       delete images[key];
     }
     return cache.get(key);
@@ -458,6 +461,13 @@ async function start(){
       loadImage,onError:fail
     });
     if(disposed){player.destroy();return;}
+    if(limits){
+      // In player 0.18, sampling at import reads full-size alpha maps for
+      // optional triangle pruning. Enable the same shader after upload so
+      // the small desktop meshes don't need those temporary pixel copies.
+      const sampling={mipBias:-1.5};
+      for(const part of player.renderer.parts)part.sampling=sampling;
+    }
     if(astra){
       const textures=new Map();
       for(const [key,image] of cache)if(key)textures.set(key,alphaTexture(await image));

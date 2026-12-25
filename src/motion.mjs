@@ -2,12 +2,26 @@ import {gestureDuration} from './attention.mjs';
 // All coordinates in this module are device-independent. Only the drawing buffer uses physical pixels.
 export const budgets = {
   lite: {texture:384, minimum:320, maximum:640, active:60, idle:60, saver:4},
-  full: {texture:0, minimum:448, maximum:1152, active:60, idle:60, saver:8}
+  full: {texture:0, minimum:448, maximum:1536, active:60, idle:60, saver:8}
 };
 const clamp = (x,min=-1,max=1)=>Math.max(min,Math.min(max,x));
 export function resolution(mode,logical,dpr){
   const b=budgets[mode];
-  return Math.ceil(clamp(logical*dpr*(mode==='lite'?1.06:1.24),b.minimum,b.maximum)/8)*8;
+  // A two-to-one reduction gives each physical pixel an even footprint.
+  if(mode==='full')return clamp(2*Math.round(logical*dpr),b.minimum,b.maximum);
+  return Math.ceil(clamp(logical*dpr*1.06,b.minimum,b.maximum)/8)*8;
+}
+// Astra has several copies of a 1402px texture covering just 265 model
+// units. Keep two texels per unit, using the largest visible placement of
+// each shared file. Native eyes, lashes and fine strands stay unscaled.
+export function astraTextureLimits(parts){
+  const limits=new Map();
+  for(const {src,visible,bounds:{w,h}} of parts){
+    if(visible===false)continue;
+    const size=clamp(Math.ceil(Math.max(w,h)*2),256,1536);
+    limits.set(src,Math.max(limits.get(src)??0,size));
+  }
+  return limits;
 }
 export function pointAt(px,py,box,portrait){
   // Use the same neutral eye line as profileFor. At the bottom of the

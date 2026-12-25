@@ -33,17 +33,57 @@ function nativeWindows() {
   const enumerate = user.func('int __stdcall EnumWindows(NiangEnumProc *callback, intptr_t param)');
   const foreground = user.func('intptr_t __stdcall GetForegroundWindow()');
   const adjacent = user.func('intptr_t __stdcall GetWindow(intptr_t hwnd, uint32_t direction)');
+  const place = user.func('int __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int w, int h, uint32_t flags)');
   const style = user.func('int32_t __stdcall GetWindowLongW(intptr_t hwnd, int32_t field)');
   const ownerPid = user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t hwnd, _Out_ uint32_t *pid)');
   const shown = user.func('int __stdcall IsWindowVisible(intptr_t hwnd)');
   const iconic = user.func('int __stdcall IsIconic(intptr_t hwnd)');
+  const zoomed = user.func('int __stdcall IsZoomed(intptr_t hwnd)');
+  const shell = user.func('intptr_t __stdcall GetShellWindow()');
+  const getClass = user.func('int __stdcall GetClassNameW(intptr_t hwnd, void *name, int capacity)');
+  const monitor = user.func('intptr_t __stdcall MonitorFromWindow(intptr_t hwnd, uint32_t flags)');
+  const monitorInfo = user.func('int __stdcall GetMonitorInfoW(intptr_t monitor, void *info)');
+  const clientRect = user.func('int __stdcall GetClientRect(intptr_t hwnd, void *rect)');
+  const toScreen = user.func('int __stdcall ClientToScreen(intptr_t hwnd, void *point)');
   const rect = user.func('int __stdcall GetWindowRect(intptr_t hwnd, void *rect)');
   const attr = dwm.func('int __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, void *data, uint32_t size)');
   const entry = Buffer.alloc(koffi.sizeof(processEntry));
   const pidOffset = koffi.offsetof(processEntry, 'pid');
   const nameOffset = koffi.offsetof(processEntry, 'exe');
   const frame = Buffer.alloc(16), cloak = Buffer.alloc(4);
+  const info = Buffer.alloc(40), client = Buffer.alloc(16), className = Buffer.alloc(512);
+  function displayed(h) {
+    return !!shown(h) && !iconic(h) && (attr(h, 14, cloak, 4) !== 0 || cloak.readUInt32LE() === 0);
+  }
+  const pinned = h => !!(style(h, -20) & 8); // WS_EX_TOPMOST
+  function above(host, self) {
+    let h = host;
+    for (let i = 0; i < 64; i++) {
+      h = Number(adjacent(h, 3)); // GW_HWNDPREV
+      if (!h || h === self) return h;
+      // Inserting after a topmost window would pin the widget as well.
+      if (pinned(h)) return 0;
+      if (shown(h) && !iconic(h)) return h;
+    }
+    return null; // a changing or invalid chain, retry next poll
+  }
   return {
+    align(self, host) {
+      // Change only our own Z position, never activate, move or resize a window.
+      const after = h => place(self, h, 0, 0, 0, 0, 0x213);
+      if (pinned(self)) after(-2); // HWND_NOTOPMOST
+      const prev = above(host, self);
+      if (prev === self || prev === null || !displayed(host)) return;
+      if (prev && pinned(prev)) return;
+      after(prev);
+      // Windows can silently keep a non-activating HWND_TOP below the
+      // foreground window. Only correct this when Codex itself is on top.
+      if (!prev && Number(foreground()) === host && above(host, self) === 0) {
+        after(-1);
+        after(-2);
+      }
+      if (pinned(self)) after(-2);
+    },
     // TOOLHELP gives executable basenames without opening foreign processes.
     foreground() { return Number(foreground()); },
     candidates() {
@@ -71,9 +111,27 @@ function nativeWindows() {
       return ownerPid(h, out) ? out[0] : 0;
     },
     visible(h) {
-      return !!shown(h) && !iconic(h) && !Number(adjacent(h, 4)) && // GW_OWNER
-        !(style(h, -20) & 0x80) && // WS_EX_TOOLWINDOW
-        (attr(h, 14, cloak, 4) !== 0 || cloak.readUInt32LE() === 0);
+      return displayed(h) && !Number(adjacent(h, 4)) && !(style(h, -20) & 0x80); // owner / tool
+    },
+    fullscreenOn(h, widget) {
+      if (h === Number(shell()) || !displayed(h)) return false;
+      // Borderless F11 can retain WS_MAXIMIZE. Reject ordinary maximized
+      // windows that still have a caption or sizing frame.
+      if (zoomed(h) && (style(h, -16) & 0x00c40000)) return false; // WS_CAPTION | WS_THICKFRAME
+      // Both rectangles are physical pixels. Use the widget's monitor even
+      // while hidden, and its entire rcMonitor, not the taskbar-free rcWork.
+      const screen = monitor(widget, 0); // MONITOR_DEFAULTTONULL
+      info.writeUInt32LE(info.length);
+      if (!Number(screen) || !monitorInfo(screen, info) || !clientRect(h, client)) return false;
+      const width = client.readInt32LE(8), height = client.readInt32LE(12);
+      // GetClientRect starts at (0,0). Convert that POINT in place.
+      if (!toScreen(h, client)) return false;
+      const x = client.readInt32LE(0), y = client.readInt32LE(4);
+      if (x > info.readInt32LE(4) || y > info.readInt32LE(8) ||
+          x + width < info.readInt32LE(12) || y + height < info.readInt32LE(16)) return false;
+      const n = getClass(h, className, className.length / 2);
+      return n > 0 && !/^(Progman|WorkerW|Shell_TrayWnd|Shell_SecondaryTrayWnd)$/i.test(
+        className.toString('utf16le', 0, n * 2));
     },
     bounds(h) {
       // DWMWA_EXTENDED_FRAME_BOUNDS excludes invisible resize borders.
@@ -207,8 +265,14 @@ export function watchKeyboardIdle(win,activity){
   };
 }
 
+function widgetHandle(widget) {
+  const handle = widget.getNativeWindowHandle();
+  return handle.length === 8 ? Number(handle.readBigUInt64LE()) : handle.readUInt32LE();
+}
+
 export function createDesktop({ win, com, now = () => performance.now() } = {}) {
   let disposed = false, enabled = false, find = null;
+  let checkedPid = 0, codex = false, recheck = -Infinity;
   let meter = null, refresh = -Infinity;
   function stop() {
     meter?.close();
@@ -217,11 +281,32 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
   }
   return {
     windowExists(handle) { return !!(handle && !disposed && win?.pid(handle)); },
+    alignHost(widget, host) {
+      if (disposed || !host || !win || !widget || widget.isDestroyed()) return;
+      const self = widgetHandle(widget);
+      if (self && self !== host && win.pid(host)) win.align(self, host);
+    },
     host() {
       if (disposed || (!win && process.platform !== 'win32')) return null;
       win ??= nativeWindows();
       find ??= hostReader(win, now);
       return find();
+    },
+    otherFullscreen(widget) {
+      if (disposed || !widget || widget.isDestroyed() || (!win && process.platform !== 'win32')) return false;
+      win ??= nativeWindows();
+      const h = win.foreground(), pid = h && win.pid(h);
+      if (!pid || pid === process.pid) return false;
+      const self = widgetHandle(widget);
+      if (!self || !win.fullscreenOn(h, self)) return false;
+      // Geometry must be live (F11 need not change HWND). Cache only process identity.
+      const t = now();
+      if (pid !== checkedPid || t >= recheck) {
+        codex = win.candidates().has(pid);
+        checkedPid = pid;
+        recheck = t + 5000;
+      }
+      return !codex && win.foreground() === h && win.pid(h) === pid;
     },
     setMusicEnabled(value) {
       enabled = !disposed && value === true;

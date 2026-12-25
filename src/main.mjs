@@ -26,14 +26,15 @@ import {widgetMenu} from './menu.mjs';
 import {createTrayController} from './tray.mjs';
 import {createPanel} from './panel-host.mjs';
 
-const here=dirname(fileURLToPath(import.meta.url)),root=dirname(here);
+const here=dirname(fileURLToPath(import.meta.url)),root=app.getAppPath();
+const updater=app.niangUpdater;
 const measure=process.argv.includes('--measure'),bench=measure||process.argv.includes('--verify');
 const dataRoot=join(process.env.LOCALAPPDATA,'NiangMotionLab',bench?'tests':'profile');
 mkdirSync(dataRoot,{recursive:true});
 app.setPath('userData',dataRoot);
 app.setAppUserModelId('Niang.Motion.Lab');
 app.setName('Niang Motion Lab');
-if(!app.requestSingleInstanceLock())app.exit();
+if(!app.hasSingleInstanceLock()&&!app.requestSingleInstanceLock())app.exit();
 const automatic=!bench&&process.argv.includes('--autostart');
 app.on('second-instance',(_event,args)=>{
   if(bench||args.includes('--autostart')||!alive())return;
@@ -69,7 +70,7 @@ function clickPayload(){
   return {...clickPair,volume:s.soundVolume,enabled:s.soundOn,muted:bench};
 }
 let s={...initialSettings(current,bench?locationSettings:old),sizeVersion:4,autoStart:current.autoStart!==false,
-  mode:startupMode(current.mode,process.argv,bench),
+  autoUpdate:updater?.enabled??(current.autoUpdate!==false),mode:startupMode(current.mode,process.argv,bench),
   model:typeof current.model==='string'&&/^[a-z]:[\\/]/i.test(current.model)?current.model:
     typeof localModel==='string'&&/^[a-z]:[\\/]/i.test(localModel)?localModel:'',
   ...features(current),bubbleVersion:2,preferDiscrete:current.preferDiscrete!==false,
@@ -118,7 +119,7 @@ function retireIfClosed(){
 const warn=message=>dialog.showMessageBox({type:'warning',title:'实时挂件',message});
 const desktop=createDesktop();
 let installing;
-let win,test,off,frame,geo,ready=false,draw=false,unload=false,manualHide=false,hostHidden=false;
+let win,test,off,frame,geo,ready=false,draw=false,unload=false,manualHide=false,hostHidden=false,fullscreen=false;
 let ignore=true,press=null,mask=null,card=null,music=false,lastCursor='',lastConfig='',timer,clock,packPending;
 let who='',credit='',lastGood=s.model,loading=false,failed=false,work='idle',isAstra=false;
 const tray=createTrayController({create:()=>new Tray(icon()),menu,toggle:()=>setHidden(!manualHide)});
@@ -127,14 +128,14 @@ function syncTray(){
 }
 const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes:300,used:32,remaining:68,resetsAt:Date.now()/1e3+5200},{minutes:10080,used:16,remaining:84,resetsAt:Date.now()/1e3+164000}]};
 let adapter='',sampling=false;
-const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra}),
-  hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待未最小化的 Codex 窗口':'隐藏停绘',
+const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra,updateStatus:updater?.status}),
+  hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待未最小化的 Codex 窗口':fullscreen?'全屏暂隐':'隐藏停绘',
   apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:id=>send('meter',id)});
 const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
   readLines(join(root,'upstream','windows-js','assets','quotes.json'))],bench?()=>0:Math.random);
 const nap=createNap(),greet=createReturnGreeting();
 let lastDoze=0,headEntered=false,quietSince=0;
-let activeHandle=0,lastBounds=null;
+let activeHandle=0,lastBounds=null,bootTimer;
 let keyboardOff=null,previewUntil=0;
 function activity(){
   const sleeping=nap.asleep;
@@ -229,13 +230,19 @@ function setHidden(value){
 }
 function syncWindow(){
   if(!alive()||!ready||bench)return;
-  const visible=!manualHide&&!hostHidden;
-  // Follow the Codex bounds even while a different application has focus.
-  if(visible&&!win.isAlwaysOnTop())win.setAlwaysOnTop(true);
-  if(visible===draw&&win.isVisible()===visible)return;
+  fullscreen=!manualHide&&!hostHidden&&desktop.otherFullscreen(win);
+  const visible=!manualHide&&!hostHidden&&!fullscreen;
+  if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
+  if(visible===draw&&win.isVisible()===visible){
+    if(visible&&s.followHost)desktop.alignHost(win,activeHandle);
+    return;
+  }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
-  if(visible){lastCursor='';checkPointer();win.showInactive();}else {press=null;hit(false);win.hide();}
+  if(visible){
+    lastCursor='';checkPointer();win.showInactive();
+    if(s.followHost)desktop.alignHost(win,activeHandle);
+  }else {press=null;hit(false);win.hide();}
   send('run',visible);panel.reset();
   const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
   if(greet(performance.now(),visible,eligible&&(!visible||(
@@ -368,11 +375,15 @@ async function choose(folder=false){
 async function reload(next={}){
   if(loading)return;
   loading=true;panel.change();
+  if(firstLoad&&updater?.external)bootTimer=setTimeout(()=>app.niangRecover(),45000);
   let pack;
   try{pack=await loadPack(next.model||s.model);}
   catch(e){
     loading=false;panel.change();
     if(bench)throw e;
+    clearTimeout(bootTimer);
+    // A moved pack needs the existing import UI, not a version rollback.
+    if(firstLoad&&updater?.trial&&existsSync(next.model||s.model)&&app.niangRecover())return;
     if(!ready){failed=true;syncTray();}
     if(!automatic||!firstLoad)await warn(e.message);
     return;
@@ -418,6 +429,12 @@ async function applySetting(key,value){
   if(previewSettings&&!['lens','trim','scale','bubbleScale'].includes(key))endPreview();
   if(key==='resetDefaults'&&value===true)return restoreDefaults();
   if(key==='autoStart')return startupSetting(value);
+  if(key==='autoUpdate'){
+    s.autoUpdate=value;
+    updater?.enable(value);
+    persist();
+    return;
+  }
   if(key==='showTray'){s.showTray=value===true;syncTray();persist();return;}
   if(key==='preferDiscrete'){change({preferDiscrete:value===true});return;}
   if(key==='mode'){
@@ -571,6 +588,8 @@ ipcMain.on('event',async(e,k,v)=>{
       }
       test.run(v).catch(test.fail);return;
     }
+    clearTimeout(bootTimer);
+    if(firstLoad)updater?.ready(()=>panel.change());
     firstLoad=false;syncTray();
     configureNap();
     if(!registered){registered=true;void startupSetting(s.autoStart,true);}
@@ -581,11 +600,12 @@ ipcMain.on('event',async(e,k,v)=>{
       sampling.timer.unref();
     }
     desktop.setMusicEnabled(!manualHide&&!hostHidden&&music);
-    if(manualHide||hostHidden){win.hide();send('run',false);}
+    if(manualHide||hostHidden||desktop.otherFullscreen(win)){win.hide();send('run',false);}
     syncWindow();send('config',geo);send('state',work);showCard();
   }
   if(bench)return;
   if(k==='fault'&&!failed){
+    if(firstLoad&&app.niangRecover?.())return;
     failed=true;loading=false;ready=false;draw=false;win.hide();panel.change();
     syncTray();
     if(automatic&&firstLoad)return;
@@ -625,7 +645,8 @@ function icon(){
 }
 function shutdown(){
   if(unload)return;
-  unload=true;installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
+  clearTimeout(bootTimer);
+  unload=true;updater?.stop();installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
   keyboardOff?.();keyboardOff=null;
   clearTimeout(previewTimer);clearTimeout(timer);clearTimeout(clock);off?.();stopQuota();desktop.dispose();tray.dispose();
   panel.close();
@@ -642,10 +663,11 @@ app.whenReady().then(async()=>{
   session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}));
   win=new BrowserWindow({width:378,height:378,show:false,frame:false,transparent:true,resizable:false,
-    hasShadow:false,alwaysOnTop:!bench,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
+    hasShadow:false,alwaysOnTop:!bench&&!s.followHost,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
     webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'preload.cjs'),backgroundThrottling:false}});
   // app.exit() skips before-quit. Cancel both pollers even on forced teardown.
   win.once('closed',shutdown);
+  win.webContents.on('render-process-gone',()=>{if(firstLoad&&!unload)app.niangRecover?.();});
   win.on('move',()=>{lastBounds=null;});
   win.on('resize',()=>{lastBounds=null;});
   win.webContents.once('destroyed',shutdown);
@@ -680,4 +702,9 @@ app.whenReady().then(async()=>{
     if(!loading&&!ready&&!failed){app.quit();return;}
     tick();if(draw&&!timer)poll();
   }
-}).catch(e=>{if(bench)console.error(e);else if(!automatic)dialog.showErrorBox('实时挂件','启动失败，请检查安装与模型目录。');app.exit(1);});
+}).catch(e=>{
+  if(app.niangRecover?.())return;
+  if(bench)console.error(e);
+  else if(!automatic)dialog.showErrorBox('实时挂件','启动失败，请检查安装与模型目录。');
+  app.exit(1);
+});
