@@ -12,149 +12,46 @@
   <section class="monitor" aria-labelledby="usage">
     <header>
       <h1 id="usage">实时占用</h1>
-      <span class="hint">含此设置面板</span>
-      <span id="visibility" role="status">等待数据</span>
+      <span id="progress" role="status"></span>
+      <span id="visibility" role="status"></span>
     </header>
-    <dl>
-      <div><dt>渲染帧率</dt><dd><strong id="fps">—</strong> FPS</dd></div>
-      <div><dt>CPU 占用</dt><dd><strong id="cpu">—</strong> %</dd></div>
-      <div><dt>运行内存</dt><dd><strong id="memory">—</strong> MiB</dd></div>
+    <dl aria-label="含设置窗口的占用">
+      <div><dt>帧率</dt><dd><strong id="fps">—</strong> FPS</dd></div>
+      <div><dt>CPU</dt><dd><strong id="cpu">—</strong> %</dd></div>
+      <div><dt>内存</dt><dd><strong id="memory">—</strong> MiB</dd></div>
     </dl>
-    <div class="tail-stat" role="group" aria-label="最近 5 秒中最慢 1% 的绘制间隔，取平均后换算为帧率。">1% Low　<strong id="low">—</strong> FPS　<span>近 5 秒</span>　<span id="adapter"></span></div>
   </section>
-
-  <div id="problem" hidden><span id="error" role="alert"></span><button type="button" id="retry">重新读取</button></div>
   <fieldset id="controls" disabled aria-label="挂件设置">
-    <section aria-labelledby="display">
-      <header>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="11" rx="2"/><path d="M10 14v3m-4 0h8"/></svg>
-        <h2 id="display">画质与帧率</h2><span id="progress" role="status">正在读取设置…</span>
-        <button type="button" id="reset">恢复默认</button>
-      </header>
-      <div class="box">
-        <label for="mode">
-          <span>画质</span><small id="modeHint"></small>
-          <select id="mode" aria-label="画质" aria-describedby="modeHint">
-            <option value="full">完整版（默认）</option>
-            <option value="lite">轻量版</option>
-          </select>
-        </label>
-        <label for="frameLimit"><span>互动帧率</span>
-          <select id="frameLimit" aria-label="互动帧率">
-            <option value="60">60 FPS</option><option value="50">50 FPS</option>
-          </select>
-        </label>
-        <label for="idleMode">
-          <span>空闲时</span><small id="idleHint"></small>
-          <select id="idleMode" aria-label="空闲时" aria-describedby="idleHint">
-            <option value="adaptive">空闲降帧（默认）</option>
-            <option value="saver">深度节能</option>
-            <option value="constant">保持目标帧率</option>
-          </select>
-        </label>
-      </div>
-    </section>
-
-    <section aria-labelledby="appearance">
-      <header>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7V3h5M13 3h5v4M18 13v4h-5M7 17H2v-4"/><circle cx="10" cy="10" r="3"/></svg>
-        <h2 id="appearance">取景与大小</h2>
-      </header>
-      <div class="box">
-        <label for="zoom">
-          <span>取景</span><small id="zoomHint"></small>
-          <select id="zoom" aria-label="取景" aria-describedby="zoomHint">
-            <option id="zoomWide" value="0">默认 · 完整双翼</option>
-            <option value="1">整个模型</option>
-            <option value="1.94">半身</option>
-            <option value="2.25">近景</option>
-            <option value="2.6">特写</option>
-          </select>
-        </label>
-        <label for="scale">
-          <span>人物大小</span><small>推荐 80%</small>
-          <input id="scale" type="range" min="0.5" max="2" step="0.05" value="0.8" aria-label="人物大小">
-          <output id="scaleValue" for="scale">80%</output>
-        </label>
-        <label for="bubbleScale">
-          <span>气泡大小</span><small id="sizeHint">跟随人物</small>
-          <input id="bubbleScale" type="range" min="0.5" max="2" step="0.05" value="0.6" aria-label="气泡大小">
-          <output id="bubbleScaleValue" for="bubbleScale">60%</output>
-        </label>
-        <label for="bubbleFit"><span>气泡缩放</span>
-          <select id="bubbleFit" aria-label="气泡缩放">
-            <option value="balanced">随人物 · 推荐比例</option>
-            <option value="equal">随人物 · 1∶1</option>
-            <option value="manual">独立调整</option>
-          </select>
-        </label>
-        <label for="lens">
-          <span>镜头远近</span><small id="lensHint">推荐 100%</small>
-          <input id="lens" type="range" min="0.75" max="1.30" step="0.01" value="1" aria-label="镜头远近" aria-describedby="lensHint">
-          <output id="lensValue" for="lens">100%</output>
-        </label>
-        <label for="trim">
-          <span>底部裁切</span><small id="trimHint">推荐 3%</small>
-          <input id="trim" type="range" min="0" max="50" step="1" value="3" aria-label="底部裁切" aria-describedby="trimHint" disabled>
-          <output id="trimValue" for="trim">3%</output>
-        </label>
-
-      </div>
-    </section>
-
-    <section aria-labelledby="interaction">
-      <header>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 2 13 6-5.5 2.5L8 16zM11 11l6 6"/></svg>
-        <h2 id="interaction">互动</h2>
-      </header>
-      <div class="box">
-        <label><span>鼠标跟随</span><input id="followMouse" type="checkbox" role="switch" aria-label="鼠标跟随"></label>
-        <label for="followStrength">
-          <span>跟随幅度</span><small>0% 只动眼睛</small>
-          <input id="followStrength" type="range" min="0" max="1.2" step="0.05" value="1" aria-label="跟随幅度">
-          <output id="followStrengthValue" for="followStrength">100%</output>
-        </label>
-        <details id="extra">
-          <summary>更多互动</summary>
-        <label><span>陪伴动作</span><small>靠近时回应，偶尔悄悄打招呼</small><input id="companion" type="checkbox" role="switch" aria-label="陪伴动作"></label>
-        <label><span>打字偷看</span><small>仅 Codex 前台，感知按键节奏，不读内容</small><input id="typingGlance" type="checkbox" role="switch" aria-label="打字偷看"></label>
-        <label><span>互动频率</span><small id="rhythmHint">最近五轮均值，退出清空</small>
-          <select id="rhythm" aria-label="互动频率">
-            <option value="auto">自适应</option><option value="calm">克制</option>
-            <option value="lively">活泼</option><option value="quiet">偶尔</option>
-            <option value="custom">自定义</option>
-          </select>
-        </label>
-        <label for="typingDelay"><span>连续打字后偷看</span><input id="typingDelay" type="range" min="1.5" max="6" step=".1"><output id="typingDelayValue" for="typingDelay"></output></label>
-        <label for="returnDelay"><span>停下后看你</span><input id="returnDelay" type="range" min=".7" max="3" step=".1"><output id="returnDelayValue" for="returnDelay"></output></label>
-        <label for="interactionGap"><span>主动互动间隔</span><input id="interactionGap" type="range" min="10" max="120" step="1"><output id="interactionGapValue" for="interactionGap"></output></label>
-        <label><span>翅膀动作</span><small id="wingMotionHint">仅完整双翼取景可用</small><input id="wingMotion" type="checkbox" role="switch" aria-label="翅膀动作" aria-describedby="wingMotionHint"></label>
-        <label><span>看向额度气泡</span><input id="quotaLook" type="checkbox" role="switch" aria-label="看向额度"></label>
-        <label><span>星星眼</span><small>在她附近快速晃动鼠标或画圈</small><input id="stars" type="checkbox" role="switch" aria-label="星星眼"></label>
-        <label><span>摸摸头</span><small>在头顶慢慢来回滑动</small><input id="rub" type="checkbox" role="switch" aria-label="摸摸头"></label>
-        <label><span>点击表情</span><small>随点击部位变化</small><input id="touch" type="checkbox" role="switch" aria-label="点击表情"></label>
-        <label><span>语录彩蛋</span><small>配合语气眨眼、害羞或吐槽</small><input id="reactions" type="checkbox" role="switch" aria-label="语录彩蛋"></label>
-        <label><span>空闲打盹</span><small>键盘空闲 2–5 分钟，任务优先</small><input id="naps" type="checkbox" role="switch" aria-label="空闲打盹"></label>
-        <label><span>闲时张望</span><small>无操作时偶尔看看四周</small><input id="glances" type="checkbox" role="switch" aria-label="闲时张望"></label>
-        </details>
-      </div>
-    </section>
-
-    <section aria-labelledby="connection">
-      <header>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 7 3-3a3.5 3.5 0 0 1 5 5l-3 3m-1 1-3 3a3.5 3.5 0 0 1-5-5l3-3m0 5 6-6"/></svg>
-        <h2 id="connection">联动</h2>
-      </header>
-      <div class="box">
-        <label><span>随 Codex 启动</span><small>登录后有未最小化的 Codex 窗口就加载</small><input id="autoStart" type="checkbox" role="switch" aria-label="随 Codex 启动"></label>
-        <label><span>自动更新</span><small id="updateStatus" aria-live="polite"></small><input id="autoUpdate" type="checkbox" role="switch" aria-label="自动更新" aria-describedby="updateStatus"></label>
-        <label><span>窗口跟随</span><small>跟随 Codex 层级，最小化或其他应用全屏时暂隐</small><input id="followHost" type="checkbox" role="switch" aria-label="窗口跟随"></label>
-        <label><span>显示托盘图标</span><small id="trayHint">手动暂停或加载失败时临时显示</small><input id="showTray" type="checkbox" role="switch" aria-label="显示托盘图标" aria-describedby="trayHint"></label>
-        <label><span>思考与完成</span><small>需另行配置 Codex 钩子</small><input id="signals" type="checkbox" role="switch" aria-label="思考与完成"></label>
-        <label><span>音量律动</span><small id="musicHint">仅读系统播放峰值 · 仅本次</small><input id="music" type="checkbox" role="switch" aria-label="音量律动" aria-describedby="musicHint"></label>
-      </div>
-    </section>
+    <label for="scale">
+      <span>人物大小</span>
+      <input id="scale" type="range" min="0.5" max="2" step="0.05" value="0.8" aria-label="人物大小">
+      <output id="scaleValue" for="scale">80%</output>
+    </label>
+    <label for="mode">
+      <span>画质</span>
+      <select id="mode" aria-label="画质">
+        <option value="full">完整版</option>
+        <option value="lite">轻量版</option>
+      </select>
+    </label>
+    <label>
+      <span>打字让位</span><small id="typingHint"></small>
+      <input id="typingAvoid" type="checkbox" role="switch" aria-label="打字让位" aria-describedby="typingHint">
+    </label>
+    <label>
+      <span>闲置自动下沉</span><small id="idleHint"></small>
+      <input id="idlePeek" type="checkbox" role="switch" aria-label="闲置自动下沉" aria-describedby="idleHint">
+    </label>
+    <label>
+      <span>跟随 Codex 窗口</span>
+      <input id="followHost" type="checkbox" role="switch" aria-label="跟随 Codex 窗口">
+    </label>
   </fieldset>
+  <footer>
+    <button type="button" id="reset">恢复默认</button>
+    <button type="button" id="more" aria-haspopup="menu">更多操作…</button>
+  </footer>
+  <div id="problem" hidden><span id="error" role="alert"></span><button type="button" id="retry">重试</button></div>
   <dialog id="resetDialog" aria-labelledby="resetTitle" aria-describedby="resetNote">
     <h2 id="resetTitle">恢复挂件默认设置？</h2>
     <p id="resetNote">恢复完整版、60 FPS、推荐取景、互动、声音、语录和 Codex 跟随，默认隐藏托盘图标。保留当前角色、摆放位置、自启动和自动更新选择。</p>

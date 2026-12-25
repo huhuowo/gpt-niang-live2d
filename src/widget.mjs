@@ -34,6 +34,7 @@ async function mount(){
 receive((kind,value)=>{
   if(kind==='reload'){mount().catch(fail);return;}
   if(kind==='config')bubble.place(value.bubble);
+  if(kind==='cardPosition'){bubble.place(value);return;}
   if(kind==='soundPack'){installClicks(value);return;}
   if(kind==='sounds'){clicks?.enable(value);return;}
   if(kind==='bubble'){

@@ -5,21 +5,40 @@ import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
 import {animate,astraTextureLimits,budgets,resolution} from './motion.mjs';
 import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,createWinkLids} from './character.mjs';
-import {arrivalGaze,createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
+import {arrivalGaze,createActing,createPursuit,createSway,createWings,createWake,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
-import {createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
+import {createPeekFace} from './expressions.mjs';
+import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention} from './attention.mjs';
-import {adaptRig,desktopMesh} from './legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch} from './legacy.mjs';
 
 export function mountPlayer(stage,send,data){
+// A quality change clones the previous canvas, including inline CSS.
+stage.style.transform='';stage.style.clipPath='';
 const attention=createAttention(),wings=createWings();
 const acting=createActing(),pursue=createPursuit(),sway=createSway(),origin={x:0,y:0};
 const clock=createScheduler(),visit=createVisit(),companion=createCompanionship();
-const typing=createTypingLook();
+const typing=createTypingLook(),wake=createWake(),peek=createPeekMotion(),face=createPeekFace();
+let shift,nextAccent=0,readingFromBelow=false;
+function placePortrait(now,sleep){
+  const p=geometry.peek;
+  if(!p&&!shift&&!peek.resting)return;
+  const {at,moving,cue,resting}=peek.frame(now,geometry,features,{held:!!drag});
+  if(cue&&features.companion&&!sleep)face.cue(cue,now,features,p?.side);
+  if(shift?.x===at.x&&shift.y===at.y&&shift.z===at.z&&shift.moving===moving&&shift.room===p?.room)return;
+  if(!shift&&!moving&&!at.x&&!at.y&&at.z===1)return;
+  const visible=!!(at.x||at.y||at.z!==1||moving);
+  shift=visible?{...at,moving,room:p?.room}:null;
+  const crop=p?geometry.girl.height-(p.room-at.y)/at.z:0;
+  stage.style.clipPath=crop>0?'inset(0 0 '+crop+'px)':'';
+  stage.style.transformOrigin='top center';
+  stage.style.transform=visible?'translate('+at.x+'px,'+at.y+'px) scale('+at.z+')':'';
+  send('offset',{...at,moving,resting});
+}
 let disposed=false,features,expressUntil=-Infinity,cardLook=null,quotaAt=-Infinity,doze=0;
 let startedWork=null,stretch=false,turnAt=-Infinity,lastBurst=-Infinity,invite=null;
-let contour,maskDrift,profile,saver=false,intervals=[],lastFrame=0,starAt=-Infinity,wingAt=-Infinity,direction=0;
+let contour,maskDrift,profile,intervals=[],lastFrame=0,starAt=-Infinity,wingAt=-Infinity,direction=0;
 
 let player,mode,budget,width,height,timer,running=false,frames=0;
 let state='idle',stateAt=0,gesture,gestureAt=0,pulse=0,cursor={x:0,y:0,inside:false};
@@ -29,9 +48,15 @@ mask.width=mask.height=104;
 const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
-let eyeIntent,drawnPose,stateFrame=0,motionMs=0;
+let eyeIntent,drawnPose,stateFrame=0,motionMs=0,fadeGates,culled=0;
 const resolveLids=createWinkLids();
 class SourceRenderer extends Live2DWebGLRenderer{
+  guardJaw(part,params,anchors){
+    // This guard only repairs folds in this part's own grid. Recompute it
+    // with the mesh when the overlay re-enters on the next visible frame.
+    if(part.liveOpacity===0&&fadeGates?.has(part))return;
+    super.guardJaw(part,params,anchors);
+  }
   shutLineY(left,x,open){
     const nativeY=super.shutLineY(left,x,open);
     if(!profile.actions.astra||!this.fLashBend||open>=1)return nativeY;
@@ -39,6 +64,14 @@ class SourceRenderer extends Live2DWebGLRenderer{
     return blinkLine(nativeY,this.lidYAt(left,x,true),smile);
   }
   deformPart(part,params,anchors,dst=part.deformedPositions){
+    const threshold=fadeGates?.get(part);
+    if(threshold!==undefined&&dst===part.deformedPositions&&(this.fTurnOn?this.fAngleYDeg:0)<=threshold){
+      // Use this frame's pitch. The renderer must rebuild the mesh the
+      // first time it becomes visible, even when other params are steady.
+      part.liveOpacity=0;part.needsDeform=true;
+      if(bench)culled++;
+      return;
+    }
     const start=data.detail?performance.now():0;
     super.deformPart(part,params,anchors,dst);
     if(data.detail)meshTime+=performance.now()-start;
@@ -159,7 +192,7 @@ function hoverMask(now,resolve){
   queue.sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
   gl.flush();lastMask=now;
 }
-let asyncMasks=0,steps=[],waits=[],masks=[];
+let asyncMasks=0,steps=[],waits=[],masks=[],sampleStart=0,bins=[];
 const history=new Float64Array(340);
 let stamp=0,measuredRate=0,epoch=0;
 let slowFrames=[],prevEnd=0,meshTime=0,paintTime=0,stageStart=0;
@@ -177,12 +210,9 @@ function currentLow(now){
 function draw(){
   if(!running||!player)return;
   const now=performance.now(),elapsed=now-stateAt;
-  // A repeated pose gets the interaction rate without restarting the idle clock.
   const waiting=state==='waiting'&&profile.actions.astra?waitingFrame(elapsed):null;
   const {hz,dt,late,motionDt}=clock.begin(now,{motionAgeMs:waiting?.moving?elapsed:0,
-    frameLimit:features.frameLimit,adaptive:features.adaptive&&!waiting?.moving,
-    saver:saver&&!waiting?.moving,saverHz:budget.saver,sleeping:state==='sleep'&&elapsed>1400,
-    active:now<expressUntil||state==='done'||state==='thinking'&&elapsed>=14500&&(elapsed-14500)%23800<2800});
+    frameLimit:features.frameLimit});
   // Collect the previous read before queuing a fresh set of draw calls.
   if(queue?.sync)hoverMask(now,true);
   const beforeStep=bench?performance.now():now;
@@ -197,6 +227,7 @@ function draw(){
     else goal=arrivalGaze(cursor,now-arrived);
   }
   const sleeping=state==='sleep',target=pursue(sleeping?origin:goal,dt);
+  if(profile.actions.astra)placePortrait(now,sleeping);
   const action=animate({state,elapsed,gesture,age:now-gestureAt,...target,pulse:sleeping?0:pulse},profile.actions);
   const reaction=acting.apply(action,now);
   const checking=state==='idle'&&features.quotaLook&&cardLook?.mode==='quota'&&!gesture&&
@@ -209,16 +240,25 @@ function draw(){
   if(profile.actions.astra){
     if(state!=='idle'||!features.companion||!features.typingGlance||gesture||reaction||cardLook||
        invite||now-starAt<2100||cursor.blocked||cursor.head)typing.event('cancel');
-    const reading=typing.apply(action,now);
+    const reading=typing.apply(action,now,readingFromBelow);
+    const allowed=features.companion&&state==='idle'&&!gesture&&!reaction&&!cardLook&&
+      !invite&&now-starAt>=2100&&!drag&&wake.remaining(now)===0&&doze<.35;
+    if(!bench&&allowed&&features.glances&&!reading&&!cursor.inside&&now>=nextAccent){
+      if(nextAccent&&now>=expressUntil)face.cue('idle',now,features,Math.random()<.5?-1:1);
+      nextAccent=now+features.interactionGap*(.66+Math.random()*.58)*1000;
+    }
+    const expressive=face.apply(action,now,features,allowed);
+    const refocus=wake.gaze(now);
+    action.gazeX*=refocus;action.gaze*=refocus;
     attention(action,{now,dt,state,gesture,age:now-gestureAt,starAge:now-starAt,direction,
       scripted:bench,glances:features.glances,strength:features.followStrength,interval:features.interactionGap,
-      acting:!!reaction||checking||reading,bodyWeight:!features.companion||checking||reaction||reading?1:visit.value(now,dt)});
+      acting:!!reaction||checking||reading||expressive,bodyWeight:!features.companion||checking||reaction||reading||expressive?1:visit.value(now,dt)});
     if(sleeping)drowsy(action,elapsed);
     else if(state==='idle'&&!gesture&&!checking&&!reaction)sway.apply(action.pose,now,dt,features.followStrength);
     if(stretch&&state==='done')action.pose.ParamBodyPosY=.23*Math.sin(Math.PI*Math.min(1,elapsed/2200))**2;
     if(features.companion||invite){
       const context={now,dt,state,gesture,age:now-gestureAt,starAge:now-starAt,
-        acting:!!reaction||reading,cursor,features,scripted:bench&&!data.testVisit,busy:!!cardLook,drowsiness:doze};
+        acting:!!reaction||reading||expressive,cursor,features,scripted:bench&&!data.testVisit,busy:!!cardLook,drowsiness:doze};
       const ms=invite?invite(action,context):companion.update(action,context);
       if(!ms)invite=null;
       expressUntil=ms>0?now+ms:-Infinity;
@@ -227,6 +267,7 @@ function draw(){
   wings.update(profile.actions.astra&&geometry.wingRoom&&features.wingMotion,
     state==='done'&&stretch?'idle':state,now-wingAt,dt);
   acting.mix(action.pose,now);
+  if(profile.actions.astra)wake.apply(action,now);
   player.setCursor(action.x,action.y);
   player.clearParamOverrides();player.setParams(action.pose);
   if(data.detail)meshTime=0;
@@ -236,18 +277,21 @@ function draw(){
   // A blink may have been adjusted after the solver and before drawing.
   const p=drawnPose;
   const drawn=performance.now();
-  // Never label deliberate slow idle frames as missed interactive frames.
   if(hz!==measuredRate){stamp=0;measuredRate=hz;epoch++;}
   history[stamp++%history.length]=drawn;
   if(data.detail&&lastFrame&&drawn-lastFrame>20){
     slowFrames.push([frames,drawn-lastFrame,prevEnd-lastFrame,late,drawn-beforeStep,meshTime,paintTime-meshTime]
       .map(x=>Math.round(x*100)/100));
   }
+  if(bench&&sampleStart){
+    const bin=Math.floor((drawn-sampleStart)/1000);
+    bins[bin]=(bins[bin]??0)+1;
+  }
   if(bench){motionMs+=motionDt*1000;steps.push(drawn-beforeStep);waits.push(late);if(lastFrame)intervals.push(drawn-lastFrame);lastFrame=drawn;}
   // Astra's CPU contour is available before we first show the window.
   // Only screenshot checks need a synchronous readback as a reference.
   if(snapshot||lastMask<0&&!contour)silhouette(now);
-  else if((cursor.inside||lastMask<0)&&contour){
+  else if(contour&&(cursor.inside||lastMask<0||(!bench&&now-lastMask>=125))){
     // A late draw takes priority. Keep the previous hit map for at most one more short interval.
     if(now-lastMask>=110&&(lastMask<0||drawn-now<1000/hz-4||now-lastMask>=165)){
       send('mask',contour(trimmedView(profile.view,height/width),height/width));
@@ -258,7 +302,7 @@ function draw(){
   if(snapshot){
     const eyes=onScreen(player.renderer,profile);
     send('shot',{id:snapshot,elapsed,stateFrames:frames-stateFrame,motionMs,maskDrift,png:stage.toDataURL(),width:stage.width,height:stage.height,x:p.ParamAngleX,y:p.ParamAngleY,eyeY:p.ParamEyeBallY,
-      lift:wings.lift,fold:wings.fold,state,hz,checking:!!checking,stretch,cheek:p.ParamCheek,bodyX:p.ParamBodyPosX,bodyY:p.ParamBodyPosY,bodyRoll:p.ParamBodyAngleZ,
+      lift:wings.lift,wingAge:now-wingAt,fold:wings.fold,state,hz,checking:!!checking,stretch,cheek:p.ParamCheek,bodyX:p.ParamBodyPosX,bodyY:p.ParamBodyPosY,bodyRoll:p.ParamBodyAngleZ,
       eyeU:eyes.eyeU,eyeV:eyes.eyeV,
       proportions:profile.actions.astra?proportions(player.renderer):null,
       reaction,star:p.ParamEyeStarry,roll:p.ParamAngleZ,rightLid:p.ParamEyeROpen,
@@ -271,14 +315,11 @@ function draw(){
     const debug=gl.getExtension('WEBGL_debug_renderer_info');
     const adapter=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL).replace(/NVIDIA.*?((?:RTX|GTX)\s+\d{4})/i,'$1').match(/(?:RTX|GTX)\s+\d{4}|NVIDIA|Intel|AMD|SwiftShader/i)?.[0]:undefined;
     send('ready',{initialMs:performance.now()-startAt,adapter,maskDrift,aa:gl.getContextAttributes().antialias,target:features.frameLimit,hasClicks:data.hasClicks,width:stage.width,height:stage.height,parts:player.getManifest().parts.length,dpr:devicePixelRatio,astra:profile.actions.astra,warps:player.getManifest().head9Axis?.deformers?.length||0});
+    if(shift)send('offset',{...shift,resting:peek.resting});
   }
   const finished=performance.now(),delay=clock.delay(finished);
   if(data.detail)prevEnd=finished;
-  // At 4 Hz a normal idle tick could skip most of the 380 ms opening motion.
-  timer=setTimeout(draw,waiting?Math.max(1,Math.min(delay,waiting.untilNext-(finished-now))):delay);
-}
-function wake(ms=680){
-  if(running&&clock.wake(performance.now(),ms)){clearTimeout(timer);timer=setTimeout(draw,1);}
+  timer=setTimeout(draw,delay);
 }
 // Isolated verification only. Freeze the solver and clock, then fingerprint
 // the drawing buffer before Chromium discards it. Never sample the desktop.
@@ -296,6 +337,25 @@ async function checkPixels(){
     const digest=await crypto.subtle.digest('SHA-256',pixels);
     results.push(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''));
   }
+  if(profile.actions.astra&&mode==='full'&&!fadeGates?.size)throw Error('overlay culling inactive');
+  if(fadeGates?.size){
+    const gates=fadeGates;
+    const angles=[-5,0,1,1.1,7,7.2,8,6,0,-3];
+    const capture=angle=>{
+      player.renderer.render({...createDefaultParams(),ParamAngleY:angle},{...createDefaultRenderOptions(),timeSec:1});
+      gl.readPixels(0,0,stage.width,stage.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      if(gl.getError())throw Error('frame comparison failed');
+    };
+    for(const angle of angles){
+      capture(angle);
+      const expected=pixels.slice();
+      fadeGates=null;
+      capture(angle+.05);
+      capture(angle);
+      if(!pixels.every((v,i)=>v===expected[i]))throw Error('visible change at '+angle);
+      fadeGates=gates;
+    }
+  }
   send('pixels',results);
 }
 function update(kind,value){
@@ -306,39 +366,44 @@ function update(kind,value){
     layout(value);
   }
   if(kind==='features'){
-    if(value.frameLimit!==features.frameLimit||value.saver!==saver||value.adaptive!==features.adaptive)stamp=0;
+    if(value.frameLimit!==features.frameLimit)stamp=0;
     if(!value.wingMotion)wingAt=-Infinity;
     if(!value.companion){companion.reset();expressUntil=-Infinity;visit.reset();}
-    features=value;saver=features.saver;
+    if(value.interactionGap!==features.interactionGap)nextAccent=0;
+    if(value.idlePeek!==features.idlePeek)peek.resume(performance.now());
+    features=value;
     if(!features.followMouse)cursor={...cursor,x:0,y:0,head:false};
     if(!features.stars)starAt=-Infinity;
     if(!features.reactions&&acting.pending)acting.interrupt(performance.now());
     if(!features.followMouse){visit.reset();sway.reset();turnAt=-Infinity;}
     if(gesture==='rub'?!features.rub:!features.touch)gesture=null;
-    wake();
   }
   if(kind==='meter'){const now=performance.now();send('meter',{id:value,epoch,hz:measuredRate,count:frames,now,low:currentLow(now)});}
   if(kind==='beatOff')pulse=0;
   const now=performance.now();
-  if(kind==='reactionEnd'&&acting.pending){acting.interrupt(now);wake(220);}
+  if(kind==='reactionEnd'&&acting.pending){acting.interrupt(now);}
   if(kind==='reaction'&&features.reactions&&profile?.actions.astra&&state==='idle'){
     const mood=typeof value==='string'?value:value?.mood;
-    const delay=Math.max(value?.delay??120,starAt+2100-now,gesture?gestureAt+gestureDuration(gesture)-now:0);
+    const delay=Math.max(value?.delay??120,wake.remaining(now),starAt+2100-now,gesture?gestureAt+gestureDuration(gesture)-now:0);
     acting.quote(mood,now,delay);
-    wake(mood?delay+2000:220);
   }
   if(kind==='doze')doze=value;
+  if(kind==='avoid')peek.avoid(value,now);
+  if(kind==='presence')peek.resume(now);
   if(kind==='typing'){
-    typing.event(value.phase,now,value.side);
-    wake(value.phase==='peek'?2150:value.phase==='return'?1620:250);
+    const side=geometry.peek?.side??value.side;
+    readingFromBelow=peek.resting;
+    typing.event(value.phase,now,side);
+    if(!bench&&readingFromBelow&&features.companion&&value.phase!=='cancel')
+      face.cue(value.phase==='peek'?'read':'back',now,features,side);
+    if(value.phase==='cancel')face.cancel(now);
   }
-  if(kind==='interactionGap')features.interactionGap=value;
+  if(kind==='interactionGap'){features.interactionGap=value;nextAccent=0;}
   if(kind==='cardLook'){
     if(value?.mode==='quota'&&features.quotaLook&&state==='idle'&&
       (cardLook?.mode!=='quota'||value.revision!==cardLook.revision||(value.low&&!cardLook.low))){
       // Let a tap finish first. A countdown refresh must not restart a glance.
       quotaAt=Math.max(now+260,gesture?gestureAt+gestureDuration(gesture):0,starAt+2100);
-      wake(quotaAt-now+2060);
     }else if(value?.mode!=='quota')quotaAt=-Infinity;
     cardLook=value;
   }
@@ -352,61 +417,66 @@ function update(kind,value){
             lastBurst=now;
             if(geometry.wingRoom&&features.wingMotion)wingAt=now;
             if(features.companion)companion.event('shake',now);
-            send('engaged');wake(1900);
+            send('engaged');
           }
-          turnAt=now;
+          if(now-turnAt>50)turnAt=now;
         }
       }else{turnAt=-Infinity;sway.reset();}
     }else{turnAt=-Infinity;sway.reset();visit.reset();}
-    if(state!=='sleep'&&(cursor.inside!==value.inside||features.followMouse&&(
-      Math.abs(cursor.x-value.x)>.003||Math.abs(cursor.y-value.y)>.003||
-      features.companion&&features.rub&&cursor.head!==value.head)))wake();
     cursor=value;
   }
-  if(kind==='beat'&&state!=='sleep'&&value>.02){pulse=Math.max(pulse,Math.min(1,value*1.7));wake(400);}
+  if(kind==='beat'&&state!=='sleep'&&value>.02){pulse=Math.max(pulse,Math.min(1,value*1.7));}
   if(kind==='stretch'||kind==='state'&&state!==value){
     if(kind==='stretch')value='done';
     if(value==='thinking'&&startedWork===null)startedWork=now;
     stretch=value==='done'&&(kind==='stretch'||startedWork!==null&&now-startedWork>=60000);
     if(value!=='thinking'&&value!=='waiting')startedWork=null;
     acting.interrupt(now);sway.reset();visit.reset();gesture=null;starAt=turnAt=quotaAt=-Infinity;
-    if(state==='sleep'&&value==='idle'&&features.companion)companion.event('wake',now);
+    if(value==='sleep'||stretch)wake.clear();
+    else if(state==='sleep'&&profile?.actions.astra){
+      wake.begin(now,drawnPose);
+      if(value==='idle'&&features.companion)companion.event('wake',now);
+    }
     stateFrame=frames;motionMs=0;
-    wingAt=stretch?now:-Infinity;state=value;stateAt=now;wake(state==='done'?3500:state==='sleep'?1450:1200);
+    wingAt=stretch?now:-Infinity;state=value;stateAt=now;
   }
   if(kind==='gesture'&&state==='idle'){
-    acting.interrupt(now,!!gesture||acting.pending||now-starAt<2100||now<expressUntil);
+    // Even without companionship, a tap may arrive before the first
+    // wake frame. Blend out of the drawn lids before handing off.
+    acting.interrupt(now,wake.remaining(now)>0||!!gesture||acting.pending||now-starAt<2100||now<expressUntil);
+    wake.clear();
     sway.reset();turnAt=-Infinity;gesture=value;gestureAt=now;starAt=-Infinity;
     if(features.companion)companion.event(value,now);
     if(cardLook?.mode==='quota'&&now-quotaAt<1950)quotaAt=now+gestureDuration(gesture);
-    wake(2000);
   }
   if(kind==='invite'&&state==='idle'&&profile?.actions.astra){
     if(features.companion)companion.event('invite',now);
     else invite=previewInvite(now);
-    wake(1800);
   }
-  if(kind==='wings'&&state==='idle'&&geometry.wingRoom&&features.wingMotion){wingAt=now;wake(2100);}
+  if(kind==='wings'&&state==='idle'&&geometry.wingRoom&&features.wingMotion){wingAt=now;}
   if(kind==='stars'&&state==='idle'){
     if(geometry.wingRoom&&features.wingMotion&&now-wingAt>=1150)wingAt=now;
     if(features.companion)companion.event('stars',now);
-    lastBurst=now;acting.interrupt(now);gesture=null;starAt=now;direction=value;wake(2500);
+    lastBurst=now;acting.interrupt(now);gesture=null;starAt=now;direction=value;
   }
   if(kind==='run'){
     running=!!value;clearTimeout(timer);stamp=0;epoch++;
     if(!running){
-      typing.event('cancel');cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
-      acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
+      typing.event('cancel');peek.avoid(false,now);face.reset();nextAccent=0;cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
+      wake.clear();acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
     }
-    if(running){clock.reset(performance.now());draw();}
+    if(running){clock.reset();draw();}
   }
   if(kind==='sample'&&bench){
-    send('frames',{frames,asyncMasks,t:Date.now(),id:value,...pacing(intervals),
+    const now=performance.now();
+    const seconds=sampleStart?Array.from({length:Math.floor((now-sampleStart)/1000)},(_,i)=>bins[i]??0):[];
+    sampleStart=value.endsWith('-start')?now:0;bins=[];
+    send('frames',{frames,seconds,culled,asyncMasks,t:Date.now(),id:value,...pacing(intervals),
       step:pacing(steps),wait:pacing(waits),mask:pacing(masks),slowFrames:data.detail?slowFrames:undefined});
     slowFrames=[];
     intervals=[];lastFrame=0;steps=[];waits=[];masks=[];
   }
-  if(kind==='shot'&&bench){snapshot=value;wake();}
+  if(kind==='shot'&&bench)snapshot=value;
 }
 let drag=null;
 stage.addEventListener('pointerdown',e=>{
@@ -416,15 +486,22 @@ stage.addEventListener('pointerdown',e=>{
   drag={x:e.screenX,y:e.screenY,moved:false,id:e.pointerId,part};
   send('press');
 });
-stage.addEventListener('pointermove',e=>{
+function moveGrip(e){
   if(!drag||drag.id!==e.pointerId)return;
   const dx=e.screenX-drag.x,dy=e.screenY-drag.y;
   if(!drag.moved&&Math.hypot(dx,dy)<4)return;
-  drag.moved=true;send('drag',{dx,dy});
-});
+  if(drag.dx===dx&&drag.dy===dy)return;
+  drag.moved=true;drag.dx=dx;drag.dy=dy;
+  send('drag',{dx,dy});
+}
+stage.addEventListener('pointermove',moveGrip);
 function finish(e){
-  if(!drag)return;
+  if(!drag||drag.id!==e.pointerId)return;
+  // A coalesced move can leave the final screen coordinate only on pointerup.
+  if(e.type==='pointerup')moveGrip(e);
   const {moved,part}=drag;drag=null;
+  if(moved)peek.resume(performance.now());
+  else if(e.type==='pointerup')peek.tap(performance.now());
   send('release',!moved&&e.type==='pointerup'?part:null);
 }
 for(const type of ['pointerup','lostpointercapture','pointercancel'])stage.addEventListener(type,finish);
@@ -444,7 +521,7 @@ async function start(){
   const manifest=parseRigManifest(data.legacy?pack.rig:adaptRig(rig),'custom');
   const images=pack.assets;
   profile=profileFor(manifest,data.zoom,data.astra&&!data.legacy,geometry.wide);
-  features=data.features;saver=features.saver;
+  features=data.features;
   // The renderer uploads one texture per part, even for shared files.
   // Only the six permanently disabled Astra overlays get a transparent tile.
   // A visible sibling using the same src must keep its original pixels.
@@ -472,6 +549,7 @@ async function start(){
     });
     if(disposed){player.destroy();return;}
     if(limits){
+      fadeGates=hiddenUntilPitch(player.renderer.parts);
       // In player 0.18, sampling at import reads full-size alpha maps for
       // optional triangle pruning. Enable the same shader after upload so
       // the small desktop meshes don't need those temporary pixel copies.
@@ -491,7 +569,7 @@ async function start(){
     for(const key of Object.keys(images))delete images[key];
   }
   if(!player.getManifest()?.parts.length)throw Error('empty model');
-  running=true;clock.reset(performance.now());draw();
+  running=true;clock.reset();draw();
 }
 start().catch(fail);
 return {update,destroy(){

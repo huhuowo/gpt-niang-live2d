@@ -228,16 +228,28 @@ test('starry eyes finish first, then a bounded afterglow settles without another
   assert.equal(frame(5600).ms, 0);
 });
 
-test('drowsiness never keeps high frame rate on, waking opens one eye before straightening', () => {
+test('waking straightens the body without starting another one-eye gesture', () => {
   const { event, frame } = fixture();
   const sleepy = frame(2000, away, { drowsiness: .94 });
   assert(sleepy.ParamEyeLOpen < .6 && sleepy.ms === 0);
   assert.deepEqual(frame(2400, away, { state: 'sleep' }).pose, {});
   event('wake', 3000);
   const peek = frame(3290), awake = frame(3870);
-  assert(peek.ParamEyeLOpen > .7 && peek.ParamEyeROpen < .1 && peek.y < -.25);
-  assert(awake.ParamEyeLOpen === 1 && awake.ParamEyeROpen === 1 && Math.abs(awake.y) < .1);
+  assert(!('ParamEyeLOpen' in peek||'ParamEyeROpen' in peek)&&peek.y<-.25);
+  assert(Math.abs(awake.y)<.1);
   assert.equal(frame(4300).ms, 0);
+});
+
+test('a cursor parked on her head during wake has to leave before the next peek',()=>{
+  const {event,frame}=fixture();
+  event('wake',0);
+  for(let t=0;t<=3500;t+=20){
+    const pose=frame(t,head);
+    assert.equal(pose.ParamEyeLOpen,pose.ParamEyeROpen);
+  }
+  frame(3600,away);frame(3850,head);
+  const peek=frame(5200,head);
+  assert(Math.abs(peek.ParamEyeLOpen-peek.ParamEyeROpen)>.4);
 });
 
 test('an invitation makes one quiet movement and will not repeat if ignored', () => {

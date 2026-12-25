@@ -1,4 +1,5 @@
 import koffi from 'koffi';
+import {Worker,workerData,parentPort} from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
 
 const ptrSize = koffi.sizeof('void *');
@@ -207,7 +208,7 @@ function release(p) {
   if (p) method(p, 2, releaseType);
 }
 function checked(hr) {
-  if (hr < 0) throw new Error('Windows endpoint unavailable');
+  if (hr < 0) throw new Error('Windows COM call failed');
 }
 function nativeCom() {
   const ole = koffi.load('ole32.dll');
@@ -432,4 +433,113 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
       stop();
     }
   };
+}
+
+// Resolve only the rectangle of the focused, non-password edit. UI Automation
+// can block on another process, so keep COM off Electron's event thread. The
+// worker is created only on a typing burst in the already identified host.
+const getType=koffi.proto('int32_t __stdcall (void *self, void *result)');
+const fromHwnd=koffi.proto('int32_t __stdcall (void *self, intptr_t hwnd, void *result)');
+const viaProperty=koffi.proto('int32_t __stdcall (void *self, int id, void *variant, void *result)');
+const andConditions=koffi.proto('int32_t __stdcall (void *self, void *left, void *right, void *result)');
+const firstMatch=koffi.proto('int32_t __stdcall (void *self, int scope, void *condition, void *result)');
+function focusedEdit(hwnd){
+  const user=koffi.load('user32.dll');
+  const foreground=user.func('intptr_t __stdcall GetForegroundWindow()');
+  const owner=user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t h, _Out_ uint32_t *pid)');
+  const pid=[0];
+  if(Number(foreground())!==hwnd||!owner(hwnd,pid))return null;
+  const com=nativeCom();
+  checked(com.initialize(null,0)); // MTA, owned by this worker
+  let automation,element,root,condition,focused,owned;
+  try{
+    const out=Buffer.alloc(16),get=(obj,slot)=>{
+      out.fill(0);
+      checked(method(obj,slot,getType,out));
+      return out.readInt32LE();
+    };
+    checked(com.create(com.guid('ff48dba4-60ef-4201-aa87-54103eef594e'),null,1,
+      com.guid('30cbe57d-d9d0-452a-ab13-7ac5ac4825ee'),out));
+    automation=koffi.decode(out,'void *');
+    if(!automation||Number(foreground())!==hwnd)return null;
+    // Never search the desktop. On Win64 the 24-byte VARIANT value is passed
+    // indirectly. Match HasKeyboardFocus within this Codex window only.
+    checked(method(automation,6,fromHwnd,hwnd,out));
+    root=koffi.decode(out,'void *');
+    if(!root)return null;
+    const yes=Buffer.alloc(24);
+    yes.writeUInt16LE(11);yes.writeInt16LE(-1,8); // VT_BOOL, VARIANT_TRUE
+    checked(method(automation,23,viaProperty,30008,yes,out));
+    focused=koffi.decode(out,'void *');
+    if(!focused)return null;
+    // An attached Electron child may itself report HasKeyboardFocus.
+    // Filter by the actual host process *before* FindFirst, otherwise
+    // the widget can mask the editor even while the user is typing.
+    const processId=Buffer.alloc(24);
+    processId.writeUInt16LE(3);processId.writeUInt32LE(pid[0],8); // VT_I4
+    checked(method(automation,23,viaProperty,30002,processId,out)); // UIA_ProcessIdPropertyId
+    owned=koffi.decode(out,'void *');
+    if(!owned)return null;
+    checked(method(automation,25,andConditions,focused,owned,out));
+    condition=koffi.decode(out,'void *');
+    if(!condition)return null;
+    checked(method(root,5,firstMatch,4,condition,out)); // TreeScope_Descendants
+    element=koffi.decode(out,'void *');
+    if(!element||get(element,20)!==pid[0]||Number(foreground())!==hwnd)return null;
+    // IUIAutomationElement: ControlType, HasKeyboardFocus, IsPassword.
+    if(get(element,21)!==50004||!get(element,26)||get(element,35))return null;
+    get(element,43); // CurrentBoundingRectangle, physical screen pixels
+    const [left,top,right,bottom]=[0,4,8,12].map(i=>out.readInt32LE(i));
+    if(Number(foreground())!==hwnd||right<=left||bottom<=top)return null;
+    return {left,top,right,bottom};
+  }finally{
+    release(element);release(condition);release(owned);release(focused);release(root);release(automation);com.uninitialize();
+  }
+}
+if(workerData==='niang-focused-edit'){
+  let warmHost=0;
+  parentPort.on('message',async hwnd=>{
+    try{
+      let rect=focusedEdit(hwnd);
+      // Electron can expose its accessibility tree just after the first query.
+      if(hwnd&&warmHost!==hwnd&&!rect){
+        await new Promise(resolve=>setTimeout(resolve,240));
+        rect=focusedEdit(hwnd);
+      }
+      warmHost=rect?hwnd:0;
+      parentPort.postMessage(rect);
+    }catch{
+      // The focused control can disappear between property calls.
+      parentPort.postMessage(undefined);
+    }
+  });
+}
+export function createEditProbe(){
+  let worker,pending,expiry;
+  function stop(){
+    clearTimeout(expiry);
+    const old=worker;worker=null;
+    const done=pending;pending=null;
+    old?.terminate();done?.(undefined);
+  }
+  function read(hwnd,done){
+    if(pending||process.platform!=='win32'||process.arch!=='x64'){done(null);return;}
+    if(!worker){
+      const child=new Worker(new URL(import.meta.url),{workerData:'niang-focused-edit',execArgv:[]});
+      worker=child;
+      child.on('message',rect=>{
+        if(worker!==child)return;
+        clearTimeout(expiry);
+        expiry=setTimeout(stop,25000);
+        const reply=pending;pending=null;reply(rect);
+      });
+      child.on('error',()=>{if(worker===child)stop();});
+      child.on('exit',()=>{if(worker===child)stop();});
+      child.unref();
+    }
+    clearTimeout(expiry);
+    pending=done;expiry=setTimeout(stop,1800);
+    worker.postMessage(hwnd);
+  }
+  return {read,stop};
 }

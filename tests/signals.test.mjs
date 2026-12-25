@@ -81,9 +81,12 @@ test('bridge emits new signals once, ignores history, malformed packets and stdi
 test('inactivity resets and cleanup cancels future callbacks', async t => {
   const f = fixture(t);
   const stop = f.watch({ thinkingMs: 75, doneMs: 500 });
-  f.send('thinking');
+  // Test expiry from publication. A synchronous child process can keep
+  // the watcher blocked past this 75 ms lease on a busy Windows machine.
+  // The preceding integration test exercises real CLI publication.
+  writeFileSync(f.file, 'thinking 27d0e885-6d96-4f6f-aa2b-fbf326140aea');
   await f.expect(['thinking', 'idle']);
-  f.send('done');
+  writeFileSync(f.file, 'done a717dfce-a4d9-4200-ac79-304ab20d0315');
   await f.expect(['thinking', 'idle', 'done']);
   stop();
   await wait(600);

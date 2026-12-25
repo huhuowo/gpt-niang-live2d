@@ -110,14 +110,14 @@ export function createTypingLook(){
     else if(phase==='return'&&Number.isFinite(start))back=now;
     else start=-Infinity;
   }
-  function apply(action,now){
+  function apply(action,now,fromBelow=false){
     if(!Number.isFinite(start))return false;
     const age=now-start,t=now-back;
     if(t>=1600){start=-Infinity;return false;}
     const weight=ease(age/260)*ease((1600-t)/600);
     const reading=(1-ease(t/360))*(1-.44*ease((age-1050)/1050));
     action.gazeX+=(side*.67*reading-action.gazeX)*weight;
-    action.gaze+=(.15-.71*reading-action.gaze)*weight;
+    action.gaze+=(.15+(fromBelow?.52:-.71)*reading-action.gaze)*weight;
     action.pose.ParamMouthForm=.31*pulse(t-140,265,750,1320);
     return true;
   }
@@ -141,7 +141,7 @@ export function watchCard(action,geometry,age,low){
 const waitPeriod=8400,waitMotion=2250;
 export function waitingFrame(age){
   const phase=age%waitPeriod;
-  return {moving:phase<waitMotion,untilNext:waitPeriod-phase};
+  return {moving:phase<waitMotion};
 }
 
 // The menu can request a single greeting even when automatic reactions are off.
@@ -174,4 +174,105 @@ export function workPose(action,state,age,stretch){
     p.ParamAngleZ=-4.4*f;p.ParamMouthOpenY+=.16*f;
     p.ParamEyeLOpen=p.ParamEyeROpen=1-pulse(age-290,240,695,1330);
   }
+}
+
+// Independent of social gestures: raw-input notifications include key-up, so
+// require three separated samples before asking Windows for an edit rectangle.
+export function createTypingAvoid(request,emit,cancel){
+  let host=0,last=-Infinity,bin=-Infinity,count=0,next=0,generation=0,active=false,reading=false;
+  function set(value){if(active!==value){active=value;emit(value);}}
+  function clear(){
+    generation++;
+    if(reading)cancel?.();
+    reading=false;host=0;count=0;last=bin=-Infinity;next=0;set(false);
+  }
+  function activity(now,handle){
+    if(!handle){clear();return;}
+    if(host!==handle){clear();host=handle;}
+    if(now-last>900){count=0;next=0;}
+    last=now;
+    if(now-bin<85)return;
+    bin=now;
+    if(++count<3||reading||now<next)return;
+    next=now+850;
+    const token=++generation;
+    reading=true;
+    request(handle,matches=>{
+      if(token!==generation)return;
+      reading=false;
+      // A timed-out query says nothing about the previous confirmed editor.
+      if(matches!==undefined)set(matches);
+    });
+  }
+  function tick(now,handle,hold){
+    if(host&&(handle!==host||now-last>=hold*1000))clear();
+  }
+  return {activity,tick,clear,get active(){return active;},get pending(){return !!host;}};
+}
+export function quoteInterval(seconds,lowered){
+  return 1000*seconds*(lowered?3:1);
+}
+
+const openPortrait=Object.freeze({x:0,y:0,z:1});
+export function peekTarget(geo,f,typing=false){
+  const {peek:p,girl:g,wide,zoom}=geo;
+  const eye=wide?.31:.37;
+  if(p.pinned&&(!typing||p.reveal<=(wide?.41:.47))){
+    const reveal=Math.min(g.height,g.width*Math.max(wide?.27:.33,p.reveal));
+    return {x:0,y:Math.max(0,p.room-reveal),z:1};
+  }
+  const ratio=zoom/(2.25/1.28);
+  const line=Math.min(g.height/g.width,eye+(.086+(f.peekHeight-100)*.0018)*ratio);
+  const crown=Math.max(0,eye-.235*ratio);
+  const z=Math.min(1,(typing?66:Infinity)/(g.width*(line-crown)),p.room/(g.width*line));
+  const x=Math.min(p.max,Math.max(p.min,f.peekPosition*.0038*ratio*g.width*z));
+  if(p.pinned&&line*z>=p.reveal)return peekTarget(geo,f,false);
+  return {x,y:Math.max(0,p.room-line*g.width*z),z};
+}
+
+// Drag, typing and idle are independent reasons to peek. A card, wink,
+// wake-up or preview cannot clear the saved crop or move the portrait.
+export function createPeekMotion(){
+  let at=openPortrait,source=at,to=at,began=0,duration=0,lead=0;
+  let lastTouch,resting=false,avoiding=false,bump=-Infinity,shown=false,gripped=false;
+  function resume(now){lastTouch=now;}
+  function avoid(value,now){avoiding=value;resume(now);}
+  function tap(now){if(resting&&now-bump>640)bump=now;}
+  function frame(now,geo,f,{held=false}={}){
+    lastTouch??=now;
+    const p=geo.peek;
+    if(p?.drag){
+      at=source=to=p.drag;duration=0;bump=-Infinity;gripped=true;
+      return {at,moving:false,resting};
+    }
+    if(held)return {at,moving:false,resting};
+    const typing=avoiding&&f.typingAvoid;
+    const down=!!p&&(p.pinned||typing||f.idlePeek&&now-lastTouch>=1000*f.peekIdle);
+    const next=down?peekTarget(geo,f,typing):openPortrait;
+    let cue;
+    if(down!==resting){
+      resting=down;
+      cue=down?'down':'up';
+      if(!down)bump=-Infinity;
+    }
+    if(next.x!==to.x||next.y!==to.y||next.z!==to.z){
+      source=at;to=next;began=now;
+      duration=!shown&&p?.pinned?0:gripped?200:f.peekSpeed;
+      lead=cue?Math.min(105,duration*.16):0;
+    }
+    gripped=false;shown=true;
+    const t=duration?(now-began-lead)/(duration-lead):1;
+    if(t>=1){at=to;duration=0;}
+    else{
+      const w=ease(t);
+      at={x:source.x+(to.x-source.x)*w,y:source.y+(to.y-source.y)*w,z:source.z+(to.z-source.z)*w};
+    }
+    const age=now-bump;
+    if(age<640){
+      const lift=Math.max(0,Math.min(at.y,11,geo.girl.width*.041))*pulse(age,175,255,640);
+      return {at:{...at,y:at.y-lift},moving:true,resting,cue};
+    }
+    return {at,moving:t<1,resting,cue};
+  }
+  return {resume,avoid,tap,frame,get resting(){return resting;}};
 }

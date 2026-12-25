@@ -176,6 +176,28 @@ export function createWings(){
   return {update,pose,get lift(){return lift;},get fold(){return fold;}};
 }
 
+// Resume from the last pair actually drawn, even if the nap was interrupted.
+// The eyes refocus only after the lids have begun opening.
+export function createWake(){
+  let start=-Infinity,initial=0;
+  return {
+    begin(now,last){
+      start=now;
+      initial=Math.min(1,Math.max(0,((last?.ParamEyeLOpen??0)+(last?.ParamEyeROpen??0))/2));
+    },
+    clear(){start=-Infinity;},
+    gaze(now){return smooth((now-start-190)/505);},
+    remaining(now){return Math.max(0,start+1050-now);},
+    apply(action,now){
+      const age=now-start;
+      if(age<0||age>=1050)return;
+      const open=.84*smooth((age-32)/410)+.16*smooth((age-275)/395);
+      action.waking=true;
+      action.pose.ParamEyeLOpen=action.pose.ParamEyeROpen=initial+(1-initial)*open;
+    }
+  };
+}
+
 export function drowsy(action,age){
   const t=smooth(age/1250);
   const lids=smooth((age-200)/760);

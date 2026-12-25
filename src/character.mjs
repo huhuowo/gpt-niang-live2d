@@ -33,7 +33,7 @@ export function createWinkLids(){
     const {pose,wink}=action;
     const dt=now-lastAt;
     if(dt>250||dt<0)masked=false;
-    if(wink||masked){
+    if(wink||action.waking||masked){
       let l=pose.ParamEyeLOpen??1,r=pose.ParamEyeROpen??1;
       masked=p.ParamEyeLOpen!==l||p.ParamEyeROpen!==r;
       if(wink&&dt>=0&&dt<=250){
@@ -52,7 +52,7 @@ export function createWinkLids(){
   };
 }
 
-// Peeking and a staggered wake fade in as the two lids diverge.
+// Peeking fades in as the two lids diverge.
 // Never feed these values back into physics.
 export function winkLids(p,intent){
   const l=intent?.ParamEyeLOpen,r=intent?.ParamEyeROpen;

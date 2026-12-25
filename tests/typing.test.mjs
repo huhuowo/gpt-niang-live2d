@@ -76,3 +76,226 @@ test('look inward, then at the user, then give the gaze back, including interrup
     assert(!frame(4100).active);
   }
 });
+
+import {createPeekMotion,peekTarget,createTypingAvoid,quoteInterval} from '../src/interaction.mjs';
+import {docked,dockDrag,initialSettings,locate,providePeek,shiftedGirl,finishGrip,inEditorBand} from '../src/position.mjs';
+function fixturePeek(raw={},frame={left:0,right:1420,top:0,bottom:900},grab){
+  const saved={...initialSettings({scale:.8,left:600,bottom:0,anchor:'free',...raw}),
+    ...features(raw),...raw};
+  const view=locate(saved,frame,true);
+  view.geometry.zoom=2.25/1.28*saved.lens;
+  view.geometry.wide=true;
+  const position={...saved};
+  providePeek(view,frame,saved,grab);
+  assert.deepEqual(saved,position);
+  return {geo:view.geometry,f:saved,box:view.bounds,frame};
+}
+test('default and legacy profiles never descend on a timer, sleep, focus, or a bubble',()=>{
+  for(const raw of [{},{peekMode:'both',peekIdle:3},{peekMode:'idle'}]){
+    const {geo,f}=fixturePeek(raw),m=createPeekMotion();
+    for(const time of [0,4000,18000,360000]){
+      assert.deepEqual(m.frame(time,geo,f,{sleep:true,busy:true}).at,{x:0,y:0,z:1});
+      assert(!m.resting);
+    }
+    m.avoid(true,360001);
+    assert.equal(m.frame(360001,geo,f).cue,'down');
+    assert.equal(m.frame(360090,geo,f).at.y,0);
+    const y=m.frame(360402,geo,f).at.y;
+    assert(y>10&&y<145);
+    m.avoid(false,360404);
+    assert.equal(m.frame(360404,geo,f).at.y,y);
+    assert.equal(m.frame(361500,geo,f).at.y,0);
+  }
+});
+test('idle option and typing avoidance are independent, without any facial features',()=>{
+  const {geo,f}=fixturePeek({idlePeek:true,typingAvoid:false,companion:false,typingGlance:false,naps:false});
+  const m=createPeekMotion();
+  m.frame(0,geo,f);m.avoid(true,20);
+  assert(!m.frame(850,geo,f).resting);
+  m.resume(7000);
+  assert(!m.frame(21999,geo,f).resting);
+  assert(m.frame(22000,geo,f).resting);
+  const y=m.frame(23000,geo,f).at.y;
+  assert.equal(m.frame(24000,geo,f,{busy:true}).at.y,y);
+  m.resume(24001);assert.equal(m.frame(24001,geo,f).cue,'up');
+  const a=fixturePeek({idlePeek:false,typingAvoid:true,companion:false,typingGlance:false,naps:false});
+  m.avoid(true,25000);assert(m.frame(25001,a.geo,a.f).resting);
+});
+test('typing notification gate rejects one key, stale responses and switched windows',()=>{
+  const requests=[],changes=[];
+  const v=createTypingAvoid((h,cb)=>requests.push([h,cb]),x=>changes.push(x));
+  for(const t of [0,20,97])v.activity(t,7);
+  assert.equal(requests.length,0);
+  v.activity(220,7);assert.equal(requests.length,1);
+  v.tick(225,9,3);requests[0][1](true);assert(!v.active);
+  for(const t of [230,410,550])v.activity(t,9);
+  requests[1][1](true);assert(v.active);
+  v.tick(3400,9,3);assert(v.active);
+  v.tick(3550,9,3);assert(!v.active);
+  for(const t of [4000,4300,4600])v.activity(t,9);
+  requests[2][1](false);assert(!v.active);
+  assert.deepEqual(changes,[true,false]);
+});
+test('actual focused edit bounds follow sidebars, DPI, and negative monitor origins',()=>{
+  for(const x of [-2770,0,2100])for(const ratio of [1,1.25,1.75,2]){
+    const frame={left:-1200,right:200,top:0,bottom:900};
+    const {geo,box}=fixturePeek({},frame);
+    const host={x,y:180,width:1400*ratio,height:900*ratio};
+    const edit={left:x+490*ratio,right:x+1020*ratio,top:180+750*ratio,bottom:180+811*ratio};
+    assert(inEditorBand(edit,host,frame,box,geo));
+    assert(!inEditorBand({...edit,left:x+830*ratio},host,frame,box,geo));
+    assert(!inEditorBand({...edit,top:200,bottom:230},host,frame,box,geo));
+    assert(!inEditorBand(null,host,frame,box,geo));
+  }
+});
+test('drag through bottom crops continuously, a small lift fine-tunes, a pull opens',()=>{
+  const f=fixturePeek({bottom:-11}),g=f.geo.girl;
+  const at={cx:f.box.x+g.x+g.width/2,top:f.box.y+g.y,z:1};
+  const crop=(dy,origin={},offset=0)=>{
+    const grab={at:{...at,top:at.top+offset},dx:0,dy};
+    const {geo}=fixturePeek({bottom:-11,...origin},f.frame,grab);
+    return finishGrip(geo,grab,origin);
+  };
+  assert(!crop(7).peekPinned);
+  const chest=crop(48),chin=crop(130),low=crop(400);
+  assert(chest.peekPinned&&chin.peekPinned&&low.peekPinned);
+  assert(chest.peekReveal>chin.peekReveal&&chin.peekReveal>low.peekReveal);
+  const pinned=fixturePeek({...chin,bottom:-11});
+  const y=peekTarget(pinned.geo,pinned.f).y;
+  assert(Math.abs(y-130)<.01);
+  assert.deepEqual(crop(0,chin,y),chin);
+  assert(Math.abs(crop(-10,chin,y).peekReveal-chin.peekReveal-10/g.width)<1e-6);
+  assert(!crop(-40,chin,y).peekPinned);
+  assert.equal(initialSettings({...chin,scale:.8}).peekReveal,chin.peekReveal);
+  assert(!initialSettings({peekPinned:true,peekReveal:NaN}).peekPinned);
+});
+test('manual crop survives cards, sleep, stop typing and reload; a tap adds only one small pulse',()=>{
+  const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.4});
+  const m=createPeekMotion();
+  const base=m.frame(0,geo,f).at;
+  assert(base.y>100);
+  m.avoid(true,80);
+  assert.deepEqual(m.frame(2000,geo,f,{busy:true,sleep:true}).at,base);
+  m.avoid(false,2010);
+  assert.deepEqual(m.frame(2450,geo,f).at,base);
+  m.tap(3000);
+  const height=base.y-m.frame(3200,geo,f,{busy:true}).at.y;
+  assert(height>5&&height<=11);
+  m.tap(3240);
+  assert.deepEqual(m.frame(3640,geo,f,{busy:true}).at,base);
+  assert.equal(quoteInterval(60,true),180000);
+  assert.equal(quoteInterval(60,false),60000);
+});
+test('looking from beneath the editor aims up and a manual crop keeps the original pixel scale',()=>{
+  const look=createTypingLook();
+  look.event('peek',200,1);
+  const action={pose:{},gaze:0,gazeX:0};look.apply(action,600,true);
+  assert(action.gaze>.4);
+  for(const scale of [.5,.8,2])for(const lens of [.75,1,1.3])for(const trim of [0,50]){
+    const {geo,f}=fixturePeek({scale,lens,trim,peekPinned:true,peekReveal:.37});
+    const p=peekTarget(geo,f),g=shiftedGirl(geo.girl,p);
+    assert.equal(g.width,geo.girl.width);
+    assert(Math.abs(g.y-geo.girl.y+g.width*.37-geo.peek.room)<.001);
+  }
+});
+
+test('a delayed accessibility query survives additional typing without parallel calls',()=>{
+  const waiting=[],sent=[];
+  const typing=createTypingAvoid((_,cb)=>waiting.push(cb),v=>sent.push(v));
+  for(let t=0;t<1490;t+=125)typing.activity(t,7);
+  assert.equal(waiting.length,1);
+  waiting[0](true);
+  assert.deepEqual(sent,[true]);
+  typing.activity(1550,7);
+  typing.tick(1600,8,3);
+  waiting[1](true);
+  assert.deepEqual(sent,[true,false]);
+});
+test('the wings can overlap the input even when the head centre is outside the field',()=>{
+  const {frame,geo,box}=fixturePeek(),host={x:0,y:0,width:1420,height:900};
+  const center=box.x+geo.girl.x+geo.girl.width/2;
+  const edit={left:center+66,top:760,right:1250,bottom:840};
+  assert(inEditorBand(edit,host,frame,box,geo));
+  assert(!inEditorBand({...edit,left:center+180},host,frame,box,geo));
+  assert(!inEditorBand(edit,host,frame,null,geo));
+});
+test('a shallow crop can yield temporarily, a deeper one never rises',()=>{
+  for(const peekReveal of [.85,.33]){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal});
+    const m=createPeekMotion(),start=m.frame(0,geo,f).at;
+    m.avoid(true,1);m.frame(2,geo,f);
+    const moved=m.frame(1000,geo,f).at;
+    if(peekReveal>.8)assert(moved.y>start.y+50);
+    else assert.deepEqual(moved,start);
+    m.avoid(false,1100);m.frame(1101,geo,f);
+    assert.deepEqual(m.frame(2000,geo,f).at,start);
+    assert.equal(geo.peek.reveal,peekReveal);
+  }
+});
+test('docking spans the full bottom edge through centre crossings, extreme drags and resize',()=>{
+  for(const wide of [true,false])for(const scale of [.5,.8,1.35,2]){
+    const s={...initialSettings({scale,anchor:'free',bottom:345,left:100}),trim:3};
+    for(const width of [240,500,1320,2271]){
+      const frame={left:-1280,top:-200,right:-1280+width,bottom:width>500?800:160};
+      for(let step=-1;step<=11;step++){
+        const cursor=frame.left+width*step/10;
+        const next=dockDrag(s,frame,wide,cursor);
+        const v=locate(docked(next,frame,wide),frame,wide);
+        const {girl:g}=v.geometry,b=v.bounds;
+        const center=b.x+g.x+g.width/2;
+        assert(g.width<=width&&g.height<=frame.bottom-frame.top);
+        assert(b.x+g.x>=frame.left&&b.x+g.x+g.width<=frame.right+.001);
+        assert(Math.abs(frame.bottom-b.y-g.y-g.height)<1e-6);
+        const target=Math.min(frame.right-g.width/2,Math.max(cursor,frame.left+g.width/2));
+        assert(Math.abs(center-target)<1.51,[wide,scale,width,step,center,target]);
+        v.geometry.wide=wide;
+        for(const dy of [-4000,4000]){
+          providePeek(v,frame,next,{at:{cx:center,top:b.y+g.y,z:1},dx:dy,dy});
+          const grip=v.geometry.peek.drag;
+          assert(center+grip.x-g.width/2>=frame.left-.01);
+          assert(center+grip.x+g.width/2<=frame.right+.01);
+          assert(b.y+g.y+grip.y>=frame.top-.01);
+          if(dy<0)assert(Math.abs(b.y+g.y+grip.y+g.height-frame.bottom)<1e-6);
+          assert(frame.bottom-(b.y+g.y+grip.y)>=g.width*.269);
+        }
+      }
+    }
+  }
+});
+
+test('dragging never lifts the bottom off the host even mid-transition or over a former free anchor',()=>{
+  const frame={left:115,top:85,right:1541,bottom:981};
+  for(const z of [1,.79,.45])for(const trim of [0,3,46]){
+    const s={...initialSettings({scale:.8,anchor:'free',left:595,bottom:427.6}),trim};
+    const v=locate(docked(s,frame,true),frame,true);
+    v.geometry.wide=true;
+    const g=v.geometry.girl,b=v.bounds;
+    for(const dy of [-1200,-430,-5,0,30,800]){
+      providePeek(v,frame,s,{at:{cx:b.x+g.x+g.width/2,top:b.y+g.y,z},dx:0,dy});
+      const {room,drag}=v.geometry.peek;
+      assert(drag.y>=0&&drag.y+g.height*z>=room-.001);
+      assert(room-drag.y>=g.width*.27*z-.01);
+    }
+  }
+});
+test('a small adjustment while yielding changes the saved crop by the drag distance only',()=>{
+  const origin={peekPinned:true,peekReveal:.85}, {geo,box,frame,f}=fixturePeek(origin);
+  const g=geo.girl,at=peekTarget(geo,f,true);
+  const grab={at:{temporary:true,z:at.z,top:box.y+g.y+at.y,cx:box.x+g.x+g.width/2},dx:0,dy:-8};
+  providePeek({geometry:geo,bounds:box},frame,f,grab);
+  assert.deepEqual(finishGrip(geo,grab,origin),{peekPinned:true,peekReveal:.85+8/g.width});
+});
+test('a timeout does not retract an active yield; a new window cancels the pending probe',()=>{
+  let reply,cancelled=0;const changes=[];
+  const v=createTypingAvoid((h,done)=>{reply=done;},value=>changes.push(value),()=>{cancelled++;reply(true);});
+  for(const t of [0,100,220])v.activity(t,7);
+  reply(true);v.activity(1090,7);reply(undefined);
+  assert(v.active);
+  v.activity(1970,7);v.tick(1980,8,3);
+  assert.equal(cancelled,1);assert(!v.active);
+  for(const t of [2000,2100,2220])v.activity(t,8);
+  reply(undefined);assert(!v.active);
+  v.activity(3100,8);reply(true);
+  v.activity(3980,8);reply(false);
+  assert.deepEqual(changes,[true,false,true,false]);
+});

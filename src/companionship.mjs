@@ -145,7 +145,6 @@ export function createCompanionship(random = Math.random) {
     }
     if (sparkle ? features.stars === false : !follow) burst = off;
     if (!follow || cursor.blocked) chase = off;
-    if (features.naps === false) waking = off;
     const sleepiness = features.naps === false ? 0 : clamp(drowsiness);
     if (busy || cursor.blocked || scripted || starAge < 2100) finishRub = false;
     const t = now - contact;
@@ -201,8 +200,8 @@ export function createCompanionship(random = Math.random) {
     if (touching) return 0;
     if (now - waking < 1140) {
       const a = now - waking;
-      p.ParamEyeLOpen = ease(a / 380);
-      p.ParamEyeROpen = ease((a - 280) / 450);
+      // A stationary pointer that woke her is not a second head stroke.
+      if (head) held = true;
       const nod = 1 - ease((a - 195) / 945);
       lean(p, strength, 0, -.075 * nod, -4 * nod);
       action.y = (action.y ?? 0) * (1 - nod) - .38 * nod;

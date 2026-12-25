@@ -91,22 +91,13 @@ test('a long pause does not imply completion and waiting has a separate pose',()
   const b=act('waiting');workPose(b,'waiting',640,false);
   assert(b.y>0&&b.pose.ParamMouthForm<.3);
 });
-test('each waiting gesture runs at the selected rate and returns directly to the idle rate',()=>{
-  for(const frameLimit of [50,60])for(const saverHz of [0,4,8]){
+test('waiting alternates motion and rest without changing frame rate',()=>{
+  for(const frameLimit of [50,60]){
     const clock=createScheduler();
-    clock.reset(0);clock.wake(0,1200);
-    const rate=age=>{
-      const {moving}=waitingFrame(age);
-      return clock.begin(age,{frameLimit,adaptive:!moving,saver:!!saverHz&&!moving,saverHz}).hz;
-    };
-    assert.equal(rate(1490),frameLimit);
-    assert.equal(rate(8300),saverHz||30);
-    assert.equal(waitingFrame(8300).untilNext,100);
-    assert.equal(rate(8400),frameLimit);
-    assert.equal(rate(8900),frameLimit);
-    assert.equal(rate(10650),saverHz||30);
-    assert.equal(rate(25700),frameLimit);
-    assert.equal(rate(27450),saverHz||20);
+    for(const [age,moving] of [[1490,true],[8300,false],[8400,true],[8900,true],[10650,false],[25700,true],[27450,false]]){
+      assert.equal(waitingFrame(age).moving,moving);
+      assert.equal(clock.begin(age,{frameLimit,motionAgeMs:moving?age:0}).hz,frameLimit);
+    }
   }
 });
 test('manual greeting works once without automatic companionship and yields to a new task',()=>{
@@ -134,4 +125,98 @@ test('sleepiness rises in the final 25 seconds, real interaction resets it',()=>
   assert.equal(nap.drowsiness(90000),0);
   assert.equal(nap.drowsiness(107500),.5);
   nap.activity(119990);assert(!nap.due(120100));assert.equal(nap.drowsiness(120100),0);
+});
+
+import {createPeekFace} from '../src/expressions.mjs';
+const peekAction=()=>({gazeX:0,gaze:0,pose:{}});
+test('zero chance keeps the rise and dip, zero strength disables every cue',()=>{
+  const face=createPeekFace(()=>assert.fail('no decoration should be drawn'));
+  const plain={expressionChance:0},off={expressionStrength:0};
+  for(const kind of ['down','up','read','back','idle'])assert(!face.cue(kind,0,off));
+  assert(!face.cue('idle',0,plain));
+  for(const kind of ['down','up']){
+    face.reset();
+    assert(face.cue(kind,0,plain));
+    const early=peekAction(),later=peekAction();
+    assert(face.apply(early,95,plain));
+    assert(Math.abs(early.gaze)>.25&&!early.pose.ParamAngleZ);
+    assert(face.apply(later,300,plain));
+    assert((kind==='up'?later.gaze:-later.gaze)>.4);
+    assert(Math.abs(later.pose.ParamAngleZ)>.5&&!later.pose.ParamMouthOpenY);
+  }
+});
+test('reading scans diagonally upwards, blends back into live gaze and looks at the viewer on return',()=>{
+  for(const side of [-1,1]){
+    const face=createPeekFace(()=>0),f={expressionChance:100};
+    face.cue('read',0,f,side);
+    let prior;
+    for(let t=0;t<=1500;t+=10){
+      const a={gazeX:side*(.34+t*.0001),gaze:.28,pose:{}};
+      face.apply(a,t,f);
+      if(t===250)assert(a.gazeX*side>.6&&a.gaze>.47);
+      if(t===600)assert(a.gazeX*side<.54&&a.gaze>.36);
+      if(prior)assert(Math.hypot(a.gazeX-prior.gazeX,a.gaze-prior.gaze)<.05);
+      if(t===1500)assert.deepEqual(a,{gazeX:side*.49,gaze:.28,pose:{}});
+      prior=a;
+    }
+    face.cue('back',1500,f,side);
+    const back={gazeX:.7*side,gaze:.45,pose:{}};
+    face.apply(back,1700,f);
+    assert(Math.abs(back.gazeX)<.05&&Math.abs(back.gaze)<.08);
+  }
+});
+test('one brief lip movement per cue, no consecutive repeats or changes to eyelids and body',()=>{
+  const face=createPeekFace(()=>0),f={expressionChance:100,expressionStrength:150,expressionStyle:'playful'};
+  for(const kind of ['down','up','read','back','idle']){
+    let previous;
+    for(let n=0;n<3;n++){
+      const start=n*2000;
+      assert(face.cue(kind,start,f));
+      assert(!face.cue(kind,start+100,f));
+      for(let t=0;t<=1600;t+=20){
+        const a=peekAction(),p=a.pose;
+        p.ParamEyeLOpen=.3;p.ParamEyeROpen=.8;p.ParamBodyPosY=.17;
+        face.apply(a,start+t,f);
+        assert.equal(p.ParamEyeLOpen,.3);assert.equal(p.ParamEyeROpen,.8);assert.equal(p.ParamBodyPosY,.17);
+        if(t===300){assert.notDeepEqual(p,previous);previous=p;}
+        if(t>=540)assert(!p.ParamMouthOpenY);
+        assert(Math.abs(p.ParamMouthForm??0)<=1&&(p.ParamMouthOpenY??0)<.5);
+      }
+    }
+    face.reset();
+  }
+});
+test('a cue hands off continuously, yields to higher priority expressions and never replays',()=>{
+  const face=createPeekFace(()=>0),f={expressionChance:100};
+  face.cue('up',0,f);
+  const a=peekAction();face.apply(a,300,f);
+  assert(a.pose.ParamMouthOpenY>.1);
+  face.cue('down',300,f,-1);
+  const b=peekAction();face.apply(b,300,f);
+  assert.deepEqual(a,b);
+  const c=peekAction();c.pose.ParamMouthForm=-.8;
+  assert(!face.apply(c,340,f,false));
+  assert.equal(c.pose.ParamMouthForm,-.8);
+  const fading=peekAction();assert(!face.apply(fading,420,f,false));
+  assert(fading.gaze>0&&fading.gaze<a.gaze);
+  const idle=peekAction();assert(!face.apply(idle,560,f));
+  assert.deepEqual(idle,peekAction());
+  face.cue('read',610,f);face.reset();
+  assert(!face.apply(idle,800,f));
+});
+test('chance is sampled on cue, style and strength shape the same short accent',()=>{
+  assert(createPeekFace(()=>.549).cue('idle',0,{}));
+  assert(!createPeekFace(()=>.55).cue('idle',0,{}));
+  function opening(expressionStyle,expressionStrength){
+    const face=createPeekFace(()=>0),f={expressionChance:100,expressionStyle,expressionStrength};
+    face.cue('up',0,f);
+    const a=peekAction();face.apply(a,300,f);
+    f.expressionStrength=0;
+    const stop=peekAction();assert(!face.apply(stop,305,f));assert.deepEqual(stop,a);
+    const quiet=peekAction();assert(!face.apply(quiet,500,f));assert.deepEqual(quiet,peekAction());
+    return a.pose.ParamMouthOpenY;
+  }
+  assert(opening('calm')<opening('natural'));
+  assert(opening('playful')>opening('natural'));
+  assert.equal(opening('natural',50),opening('natural')/2);
 });

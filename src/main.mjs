@@ -5,23 +5,23 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {quoteBook,readLines,layouts} from './quotes.mjs';
 import {createConversation,previewQuota} from './conversation.mjs';
-import {bubbleHit} from './bubble-layout.mjs';
+import {bubbleHit,bubbleBox} from './bubble-layout.mjs';
 import {defaultSize,sizePreference,initialSettings,resized} from './position.mjs';
-import {locationSettings,locate,drag} from './position.mjs';
-import {pointAt,opaque} from './motion.mjs';
+import {locationSettings,locate,drag,docked,dockDrag,providePeek,shiftedGirl,finishGrip,inEditorBand} from './position.mjs';
+import {pointAt,opaque,hitShape} from './motion.mjs';
 import {createExcitement} from './excitement.mjs';
 import {createStroke} from './attention.mjs';
 const excitement=createExcitement(),stroke=createStroke();
 let starsUntil=0;
-import {createDesktop,createWindowLink,watchKeyboardIdle} from './desktop.mjs';
-import {cue,createTypingActivity} from './interaction.mjs';
+import {createDesktop,createWindowLink,watchKeyboardIdle,createEditProbe} from './desktop.mjs';
+import {cue,createTypingActivity,createTypingAvoid,quoteInterval} from './interaction.mjs';
 import {createNap,createReturnGreeting} from './behavior.mjs';
 import {inspectSource,loadPack} from './packs.mjs';
 import {watchSignals} from './signals.mjs';
 import {readQuota,stopQuota} from './usage.mjs';
 import {harness} from './verify.mjs';
 import {startupControl,hostLifetime,userStartup} from './startup.mjs';
-import {features,panelState,wingRoom,startupMode,idleFlags,restoredSettings,timing,timingKeys} from './settings.mjs';
+import {features,panelState,wingRoom,startupMode,restoredSettings,timing,timingKeys} from './settings.mjs';
 import {widgetMenu} from './menu.mjs';
 import {createTrayController} from './tray.mjs';
 import {createPanel} from './panel-host.mjs';
@@ -130,7 +130,8 @@ function syncTray(){
 }
 const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes:300,used:32,remaining:68,resetsAt:Date.now()/1e3+5200},{minutes:10080,used:16,remaining:84,resetsAt:Date.now()/1e3+164000}]};
 let adapter='',sampling=false;
-const panel=createPanel({here,adapter:()=>adapter,read:()=>({...panelState(s,{music,loading,astra:isAstra,updateStatus:updater?.status}),...typing.delays(s)}),
+const panel=createPanel({here,more:box=>menu(true).popup({window:box}),
+  avoid:()=>draw&&alive()?surfaceBounds():null,read:()=>({...panelState(s,{music,loading,astra:isAstra,updateStatus:updater?.status}),...typing.delays(s)}),
   hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待未最小化的 Codex 窗口':fullscreen?'全屏暂隐':'隐藏停绘',
   apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:id=>send('meter',id)});
 const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
@@ -140,7 +141,21 @@ let lastDoze=0,headEntered=false,quietSince=0;
 let activeHandle=0,lastBounds=null,bootTimer;
 let hostRect=null,movingUntil=-Infinity,translate=null;
 let keyboardOff=null,previewUntil=0;
-let typingHost=0;
+let typingHost=0,offset,lastPresence=-Infinity;
+const edit=createEditProbe();
+function avoidanceHost(){
+  return ready&&draw&&s.typingAvoid&&geo?.peek&&!press&&!previewSettings&&
+    desktop.foregroundIs(activeHandle)?activeHandle:0;
+}
+const avoid=createTypingAvoid((h,reply)=>{
+  const {x,y,width,height}=hostRect;
+  edit.read(h,rect=>{
+    const current=avoidanceHost()===h&&hostRect?.x===x&&hostRect.y===y&&
+      hostRect.width===width&&hostRect.height===height;
+    if(current&&rect===undefined)return reply(undefined);
+    reply(current&&inEditorBand(rect,hostRect,frame,lastBounds??surfaceBounds(),geo));
+  });
+},value=>send('avoid',value),()=>edit.stop());
 const typing=createTypingActivity(phase=>send('typing',{phase,side:s.side==='left'?1:-1}),
   gap=>{send('interactionGap',gap);panel.change();});
 function canType(now){
@@ -155,6 +170,10 @@ function canType(now){
 function keyboardActivity(){
   const now=performance.now();
   if(s.naps)activity();
+  if(s.idlePeek&&draw&&geo?.peek&&now-lastPresence>250&&desktop.foregroundIs(activeHandle)){
+    lastPresence=now;send('presence');
+  }
+  if(s.typingAvoid)avoid.activity(now,avoidanceHost());
   if(canType(now))typing.activity(now,s);
   else typing.clear();
 }
@@ -168,7 +187,7 @@ function configureNap(){
   keyboardOff?.();keyboardOff=null;
   typing.clear();
   activity();
-  if(!bench&&(s.naps||(s.typingGlance&&s.companion))&&isAstra&&alive()){
+  if(!bench&&(s.naps||s.typingAvoid||s.idlePeek||s.typingGlance&&s.companion)&&isAstra&&alive()){
     try{keyboardOff=watchKeyboardIdle(win,keyboardActivity);}catch{keyboardOff=null;}
   }
 }
@@ -176,7 +195,13 @@ function snooze(){
   nap.sleep();excitement.reset();stroke.reset();send('state','sleep');
 }
 let lastQuote=-1,nextQuoteAt=0;
+function anchorCard(){
+  if(!geo||!lastBounds||!frame)return;
+  const girl=offset?shiftedGirl(geo.girl,offset):geo.girl;
+  send('cardPosition',offset?bubbleBox(girl,lastBounds,frame,s.side,s.bubbleScale,geo.wide):geo.bubble);
+}
 function publish(data){
+  if(data&&offset)anchorCard();
   if(data?.mode==='quota')data={...data,revision:scene.revision};
   if(data?.mode==='quote'){
     data={...data,layout:quoteLayouts.get(data.text),revision:scene.revision};
@@ -191,11 +216,20 @@ const {scene,refresh,showCard}=createConversation({readQuota,bench,sampleStatus,
 const alive=()=>!unload&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed();
 function send(k,v){if(alive())win.webContents.send('state',k,v);}
 function toFrame(r){return {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};}
+let hostScale;
+function invalidateDisplay(){
+  lastBounds=translate=null;
+  lastShape=lastConfig='';
+  link?.invalidate();
+}
 function hostFrame(r){
   // Both corners must use the same monitor scale, even across a DPI boundary.
   const {x,y,width,height}=r;
   hostRect={x,y,width,height};
-  return toFrame(screen.screenToDipRect(null,hostRect));
+  const dip=screen.screenToDipRect(null,hostRect);
+  const scale=screen.getDisplayMatching(dip).scaleFactor;
+  if(hostScale!==scale){hostScale=scale;invalidateDisplay();}
+  return toFrame(dip);
 }
 function alignLayer(){
   if(!s.followHost||!activeHandle||link?.host)return;
@@ -271,8 +305,14 @@ function moveWithHost(){
 function position(){
   const effective=framing(previewSettings||s);
   const {wide,zoom}=view(effective);
-  const next=locate(effective,frame,wide);
+  // Discard vertical offsets from old free-floating profiles. They must
+  // never become a second floor after a scale change or reattach.
+  if(!bench&&s.followHost)s.bottom=-14*s.scale;
+  const layout=!bench&&s.followHost?docked(effective,frame,wide):effective;
+  const next=locate(layout,frame,wide);
   Object.assign(next.geometry,{wide,zoom,wingRoom:wide&&wingRoom(effective)});
+  if(!bench&&isAstra&&s.followHost&&effective.zoom!==1)
+    providePeek(next,frame,s,press?.grab);
   const b=win.getBounds();
   if(link?.host){
     if(!link.resize(screen.dipToScreenRect(null,next.bounds),hostRect)){
@@ -287,7 +327,10 @@ function position(){
   translate=link?.host?null:desktop.trackWidget(win,activeHandle,hostRect);
   geo=next.geometry;
   const value=JSON.stringify(geo);
-  if(lastConfig!==value){lastConfig=value;if(ready)send('config',geo);}
+  if(lastConfig!==value){
+    lastConfig=value;
+    if(ready){send('config',geo);if(card&&offset)anchorCard();updateRegion();}
+  }
 }
 function setHidden(value){
   manualHide=value;syncTray();
@@ -309,16 +352,33 @@ function syncWindow(){
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
   if(visible){
-    lastCursor='';checkPointer();win.showInactive();
+    lastCursor='';updateRegion();checkPointer();win.showInactive();
     if(s.followHost)alignLayer();
-  }else {press=null;hit(false);win.hide();}
+  }else {press=null;avoid.clear();hit(false);win.hide();}
   send('run',visible);panel.reset();
   const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
   if(greet(performance.now(),visible,eligible&&(!visible||(
      !nap.asleep&&lastDoze<12&&work==='idle'&&!previewUntil&&scene.collapsed&&!panel.sampling))))send('invite');
   timer=visible?setTimeout(poll,14):null;
 }
+let lastShape='',regionReady=false;
+function updateRegion(){
+  if(bench||!alive()||!draw||!geo||!mask||!ready)return;
+  const g=offset?shiftedGirl(geo.girl,offset):geo.girl;
+  const rectangles=hitShape(mask,g,geo.peek?geo.girl.y+geo.peek.room:Infinity,card);
+  if(!rectangles.length){hit(false);return;}
+  const key=JSON.stringify(rectangles);
+  if(lastShape!==key){
+    win.setShape(rectangles);
+    lastShape=key;
+  }
+  regionReady=true;hit(true);
+}
 function hit(value){
+  if(!value&&!bench){
+    regionReady=false;
+    if(lastShape){lastShape='';win.setShape([]);}
+  }
   if(measure||ignore===!value)return;
   ignore=!value;
   if(ignore)win.setIgnoreMouseEvents(true,{forward:true});
@@ -328,17 +388,19 @@ function checkPointer(){
   if(!alive()||!draw||!geo||bench||press)return 100;
   if(followMovement(performance.now())){
     // Moving the character under the cursor is not a stroke or a shake.
-    if(!ignore)hit(false);
+    if(!regionReady&&!ignore)hit(false);
     stroke.reset();excitement.reset();headEntered=false;lastCursor='';
     return link?.host?25:7;
   }
   const p=screen.getCursorScreenPoint(),box=lastBounds??surfaceBounds();
-  const x=p.x-box.x,y=p.y-box.y,at=pointAt(x,y,geo.girl,isAstra&&s.zoom!==1?geo:null);
+  const x=p.x-box.x,y=p.y-box.y,at=pointAt(x,y,offset?shiftedGirl(geo.girl,offset):geo.girl,isAstra&&s.zoom!==1?geo:null);
   const overCard=bubbleHit(card,x,y);
-  const solid=opaque(mask,at.u,at.v);
-  hit(!!overCard||solid);
+  const solid=(!geo.peek||y<geo.girl.y+geo.peek.room)&&opaque(mask,at.u,at.v);
+  if(!regionReady)hit(!!overCard||solid);
   const now=performance.now(),blocked=!!overCard;
   const cursor=cue(at,geo,solid,blocked,s.followMouse);
+  // Moving under a stationary pointer cannot count as a stroke or a shake.
+  if(offset?.moving){stroke.reset();excitement.reset();headEntered=false;lastCursor='';return 14;}
   if(!nap.asleep&&s.companion&&s.followMouse&&s.rub&&cursor.head&&!headEntered)activity();
   headEntered=cursor.head;
   if(!nap.asleep&&s.stars&&excitement.sample(at.u,at.v,geo.girl.width,now,blocked)){
@@ -353,6 +415,7 @@ function checkPointer(){
     send('cursor',cursor);lastCursor=cursor;quietSince=now;
   }
   if(cursor.inside||overCard)return 14;
+  if(s.followMouse&&now-quietSince<1200&&s.frameLimit===60)return 15;
   const trackingNearby=(s.followMouse||s.stars)&&cursor.near;
   return trackingNearby||music||now-quietSince<1200?20:40;
 }
@@ -379,6 +442,7 @@ function tick(){
   }
   syncWindow();retireIfClosed();scene.tick();
   if(previewUntil&&performance.now()>=previewUntil){previewUntil=0;activity();send('state',work);}
+  if(avoid.pending)avoid.tick(performance.now(),avoidanceHost(),s.peekHold);
   if(typing.pending){
     const now=performance.now();
     if(keyboardOff&&canType(now))typing.finish(now,s);
@@ -391,8 +455,8 @@ function tick(){
   }
   if(s.autoQuoteEnabled){
     const now=Date.now();
-    const busy=nap.asleep||typing.active||!!previewUntil||!draw||!!previewSettings||!scene.collapsed||press||panel.sampling||work!=='idle'||lastDoze>20;
-    if(!nextQuoteAt||busy)nextQuoteAt=now+s.autoQuoteIntervalSeconds*1000;
+    const busy=nap.asleep||avoid.active||typing.active||!!previewUntil||!draw||!!previewSettings||!scene.collapsed||press||panel.sampling||work!=='idle'||lastDoze>20;
+    if(!nextQuoteAt||busy)nextQuoteAt=now+quoteInterval(s.autoQuoteIntervalSeconds,offset?.resting);
     else if(now>=nextQuoteAt){nextQuoteAt=0;scene.show('quote');}
   }
   clock=setTimeout(tick,manualHide?900:draw?125:180);
@@ -478,7 +542,7 @@ async function reload(next={}){
   if(isAstra)credit='人设原案 ZipZipPipe · 模型 Sonata1015 · 个人非商业用途';
   const mounted=ready;
   ready=false;failed=false;draw=false;panel.reset();mask=null;press=null;lastCursor='';
-  desktop.setMusicEnabled(false);hit(false);frame=getFrame();position();
+  avoid.clear();offset=undefined;desktop.setMusicEnabled(false);hit(false);frame=getFrame();position();
   if(mounted)send('reload');
   else {card=null;win.hide();await win.loadFile(join(here,'index.html'));}
 }
@@ -566,13 +630,13 @@ async function applySetting(key,value){
     const rhythm=key==='rhythm'?value:'custom';
     Object.assign(s,timing({...current,rhythm,[key]:value}));
     typing.reset();
-  }else if(key==='idleMode')Object.assign(s,idleFlags(value));
-  else s[key]=value;
+  }else s[key]=value;
+  if(key==='typingAvoid'&&!value){avoid.clear();edit.stop();}
   if(key==='stars'){excitement.reset();starsUntil=0;}
   if(key==='rub')stroke.reset();
   if(key==='signals')listen();
   if(key==='typingGlance'||key==='companion')typing.reset();
-  if(['naps','typingGlance','companion'].includes(key))configureNap();
+  if(['naps','typingGlance','companion','typingAvoid','idlePeek'].includes(key))configureNap();
   if(key==='followMouse')lastCursor='';
   send('features',{...features(s),...typing.delays(s)});persist();
 }
@@ -616,11 +680,11 @@ function menuCommand(name,value){
     case 'quit':app.quit();break;
   }
 }
-function menu(){
-  return Menu.buildFromTemplate(widgetMenu({s,who,credit,manualHide,scene,view:view(),isAstra,
+function menu(fromPanel=false){
+  return Menu.buildFromTemplate(widgetMenu({s,who,credit,manualHide,scene,view:view(),isAstra,fromPanel,
     music,clicksAvailable:!!clickPair,legacyAvailable:existsSync(legacy),command:menuCommand}));
 }
-function popup(){menu().popup({window:win});}
+
 function view(settings=framing(s)){
   const wide=isAstra&&settings.zoom===undefined;
   const base=settings.zoom??(wide?2.25/1.28:isAstra?2.25:1);
@@ -655,8 +719,15 @@ ipcMain.on('event',async(e,k,v)=>{
     }
   }
   if(bench)test.receive(k,v);
-  if(k==='mask'&&v?.length===10816){mask=v;checkPointer();}
-  if(k==='card'){card=v;checkPointer();}
+  if(k==='offset'&&ready&&Number.isFinite(v?.x)&&Number.isFinite(v.y)&&v.z>0&&v.z<=1){
+    if(!!v.resting!==!!offset?.resting)nextQuoteAt=0;
+    offset=v.x||v.y||v.z!==1||v.moving?v:undefined;
+    if(card)anchorCard();
+    updateRegion();
+    if(!press)checkPointer();
+  }
+  if(k==='mask'&&v?.length===10816){mask=v;updateRegion();checkPointer();}
+  if(k==='card'){card=v;updateRegion();checkPointer();}
   if(k==='ready'){
     adapter=/^(?:NVIDIA|Intel|AMD|SwiftShader|(?:RTX|GTX)\s+\d{4})$/i.test(v.adapter)?v.adapter:'';
     loading=false;ready=true;lastGood=s.model;panel.change();
@@ -705,18 +776,36 @@ ipcMain.on('event',async(e,k,v)=>{
   }
   const wakingPress=k==='press'&&nap.asleep;
   if(k==='menu'||k==='press'||k==='next'||k==='engaged'){typing.clear();activity();}
-  if(k==='menu')popup();
+  if(k==='menu')panel.open();
   if(k==='next')scene.bubbleClick();
   if(k==='refresh'&&!scene.collapsed)scene.refreshInside();
   if(k==='scale'&&[1,-1].includes(v))applySetting('scale',s.scale+v*.05);
-  if(k==='press'){endPreview();press={box:surfaceBounds(),origin:s,wakingPress};excitement.reset();stroke.reset();}
+  if(k==='press'){
+    endPreview();
+    const box=surfaceBounds();
+    press={box,origin:s,wakingPress,cx:box.x+geo.girl.x+geo.girl.width/2+(offset?.x??0)};
+    if(geo.peek){
+      const g=shiftedGirl(geo.girl,offset);
+      press.at={cx:box.x+g.x+g.width/2,top:box.y+g.y,z:offset?.z??1,
+        temporary:avoid.active||(offset?.z??1)<1};
+    }
+    excitement.reset();stroke.reset();
+  }
   if(k==='drag'&&press&&Number.isFinite(v.dx)&&Number.isFinite(v.dy)){
-    const moved=drag(framing(press.origin),frame,press.box,v.dx,v.dy,view().wide);
+    const {at}=press;
+    if(at){press.grab={at,dx:v.dx,dy:v.dy};avoid.clear();}
+    // Screen coordinates stay stable when the child HWND switches sides.
+    const wide=view().wide;
+    const moved=s.followHost
+      ?dockDrag(press.origin,frame,wide,press.cx+v.dx)
+      :drag(framing(press.origin),frame,press.box,v.dx,v.dy,wide);
     s={...moved,trim:s.trim,lens:s.lens};position();
   }
   if(k==='release'&&press){
-    const justWoke=press.wakingPress;
+    const justWoke=press.wakingPress,rebase=!!press.grab;
+    if(rebase&&geo.peek?.drag)Object.assign(s,finishGrip(geo,press.grab,press.origin));
     press=null;
+    if(rebase)position();
     if(['pat','cheek','wave','winkLeft','winkRight'].includes(v)){
       if(s.touch&&!justWoke)send('gesture',v);
       scene.characterClick();
@@ -737,7 +826,7 @@ function icon(){
 function shutdown(){
   if(unload)return;
   clearTimeout(bootTimer);
-  unload=true;updater?.stop();installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
+  unload=true;edit.stop();updater?.stop();installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
   keyboardOff?.();keyboardOff=null;
   if(link?.host&&win&&!win.isDestroyed())link.detach();
   clearTimeout(previewTimer);clearTimeout(timer);clearTimeout(clock);off?.();stopQuota();desktop.dispose();tray.dispose();
@@ -756,9 +845,9 @@ function createSurface(){
     if(unload||!link?.host||firstLoad)return shutdown();
     rebuilding=true;
     clearTimeout(clock);clearTimeout(timer);clearTimeout(previewTimer);
-    keyboardOff?.();keyboardOff=null;typing.clear();desktop.setMusicEnabled(false);
+    keyboardOff?.();keyboardOff=null;typing.clear();avoid.clear();desktop.setMusicEnabled(false);
     previewSettings=press=mask=card=lastBounds=translate=hostRect=null;
-    activeHandle=0;lastCursor=lastConfig='';ignore=true;
+    activeHandle=0;lastCursor=lastConfig='';ignore=true;lastShape='';regionReady=false;
     draw=ready=loading=false;
     link=createWindowLink();
     setImmediate(async()=>{
@@ -793,7 +882,7 @@ app.whenReady().then(async()=>{
   session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}));
-  screen.on('display-metrics-changed',()=>{lastBounds=translate=null;link?.invalidate();});
+  screen.on('display-metrics-changed',invalidateDisplay);
   createSurface();
   if(bench){
     const output=process.argv.includes('--motion-v6')?join(root,'artifacts','motion-v6'):process.argv.includes('--motion-v5')?join(root,'artifacts','motion-v5'):process.argv.includes('--motion-v4')?join(root,'artifacts','motion-v4'):process.argv.includes('--motion-v3')?join(root,'artifacts','motion-v3'):

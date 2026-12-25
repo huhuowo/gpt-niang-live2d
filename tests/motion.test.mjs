@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {profileFor,region,blinkLine,winkLids} from '../src/character.mjs';
-import {animate,pointAt,opaque,resolution} from '../src/motion.mjs';
+import {animate,pointAt,opaque,resolution,hitShape} from '../src/motion.mjs';
 import {locationSettings,drag,locate} from '../src/position.mjs';
 import {Scene} from '../lib/src/core/scene.mjs';
-import {adaptRig,desktopMesh} from '../src/legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch} from '../src/legacy.mjs';
 import {initialSettings,resized} from '../src/position.mjs';
 import {astraTextureLimits,budgets} from '../src/motion.mjs';
 import {createAttention,createStroke} from '../src/attention.mjs';
@@ -61,7 +61,7 @@ test('only the closing side of a wink relaxes, with no solver feedback',()=>{
     assert.equal(winkLids(p),p);
   }
 });
-test('an automatic blink cannot erase a wink, peek or wake on either side',()=>{
+test('an automatic blink cannot erase a wink or peek on either side',()=>{
   for(const [open,shut] of [[1,0],[.75,.09],[.96,.04],[.09,.75],[0,1]]){
     const intent=Object.freeze({ParamEyeLOpen:open,ParamEyeROpen:shut});
     for(const multiplier of [0,.03,.5,1]){
@@ -271,6 +271,20 @@ test('full wing tips preserve displayed eye spacing and hit each eye on an off-c
     }
   }
 });
+test('pitch culling is conservative around masks, opacity blends and dependent meshes',()=>{
+  const part=(extra={})=>({meta:{id:'face_rim',angleOpacity:{y:{minOpacity:0,fadeInStart:7,fadeInEnd:9}}},...extra});
+  const a=part();
+  assert.equal(hiddenUntilPitch([a]).get(a),7);
+  assert.equal(hiddenUntilPitch([a,{meta:{clipBy:'face_rim'}}]).size,0);
+  assert.equal(hiddenUntilPitch([a,{meta:{grip:{}}}]).size,0);
+  for(const prop of ['glued','blendOpacity'])assert.equal(hiddenUntilPitch([part({[prop]:true})]).size,0);
+  for(const change of [{minOpacity:.01},{fadeInEnd:6},{fadeInStart:null}]){
+    const b=part();Object.assign(b.meta.angleOpacity.y,change);
+    assert.equal(hiddenUntilPitch([b]).size,0);
+  }
+  const b=part();b.meta.id='face_base';
+  assert.equal(hiddenUntilPitch([b]).size,0);
+});
 test('only historical defaults migrate, keeping the original free placement',()=>{
   const previous={scale:.6,bubbleScale:.6,left:312,bottom:-8,side:'left',anchor:'free'};
   const fresh=initialSettings({},()=>locationSettings(previous));
@@ -297,7 +311,7 @@ test('only historical defaults migrate, keeping the original free placement',()=
   assert.equal(initialSettings({...v3,scale:1.05}).scale,1.05);
   const back=resized(fresh,.6);
   for(const key of ['left','bottom'])assert(Math.abs(back[key]-previous[key])<.0001);
-  for(const mode of Object.values(budgets))assert(mode.active>30&&mode.idle>30);
+  for(const mode of Object.values(budgets))assert(mode.minimum>0&&mode.maximum>=mode.minimum&&!('saver' in mode));
 });
 test('explicit bubble fits survive migration and replace the legacy link flag',()=>{
   const v3={scale:.9,bubbleScale:.8,sizeVersion:3};
@@ -347,4 +361,20 @@ test('upstream bubble advances through quota and local quote then times out',()=
   scene.characterClick();assert.equal(scene.mode,'quota');now=3200;scene.tick();assert.equal(scene.resetTimeMode,'fixed');
   scene.bubbleClick();assert.equal(scene.text,'hello');scene.bubbleClick();assert(scene.collapsed);
   scene.characterClick();now+=6600;scene.tick();assert(scene.collapsed);
+});
+
+test('native hit region exists before hover, tracks the moving canvas and excludes the empty corners',()=>{
+  const alpha=new Uint8Array(104*104);
+  for(let y=12;y<96;y++)alpha.fill(255,y*104+35,y*104+67);
+  const g={x:80.9,y:100.4,width:213.2,height:206.7};
+  const contains=(r,x,y)=>r.some(b=>x>=b.x&&x<b.x+b.width&&y>=b.y&&y<b.y+b.height);
+  const a=hitShape(alpha,g,302);
+  assert.equal(a.length,1);
+  assert(contains(a,181,190)&&!contains(a,91,181)&&!contains(a,70,240));
+  const outline=new Uint8Array(131*86);outline.fill(1,131*30+10,131*30+29);
+  const card={outline,flip:true,width:131,height:86,x:50,y:6,dots:[{cx:120,cy:113,rx:5,ry:4}]};
+  const b=hitShape(alpha,{...g,y:230},302,card);
+  assert(!contains(b,181,190)&&contains(b,181,287)&&!contains(b,181,303));
+  assert(contains(b,166,36)&&!contains(b,65,36)&&contains(b,120,113));
+  assert.deepEqual(hitShape(null,g,302,null),[]);
 });

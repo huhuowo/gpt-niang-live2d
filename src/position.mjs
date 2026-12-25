@@ -44,6 +44,9 @@ export function sizePreference(s,key,value){
 export function initialSettings(current,fromLegacy=locationSettings){
   const first=!Object.hasOwn(current,'scale');
   const s=locationSettings(first?{...fromLegacy(),...current}:current);
+  if(current.peekPinned===true&&Number.isFinite(current.peekReveal)){
+    s.peekPinned=true;s.peekReveal=clamp(current.peekReveal,.27,1);
+  }
   const chosen=fits.includes(current.bubbleFit)?current.bubbleFit:
     typeof current.linkBubble==='boolean'?(current.linkBubble?'equal':'manual'):undefined;
   // A saved fit is an explicit preference, even at a historical default size.
@@ -69,7 +72,9 @@ function characterLayout(s,frame,wide){
   const fit=(pos,min,max)=>clamp(Math.round(pos),Math.ceil(min),Math.max(Math.ceil(min),Math.floor(max)));
   const bx=fit(x+centerShift,frame.left-gx,frame.right-gx-span);
   const by=fit(y,frame.top-gy,frame.bottom-gy-span+trim);
-  return {bounds:{x:bx,y:by,width:size,height:size},girl:{x:gx,y:gy,width:span,height:span-trim},trim};
+  // Native bounds are integers. Keep the fractional remainder in the canvas.
+  const top=s.docked?frame.bottom-by-(span-trim):gy;
+  return {bounds:{x:bx,y:by,width:size,height:size},girl:{x:gx,y:top,width:span,height:span-trim},trim};
 }
 export function locate(s,frame,wide=false){
   const {bounds,girl,trim}=characterLayout(s,frame,wide);
@@ -102,4 +107,86 @@ export function drag(s,frame,start,dx,dy,wide=false){
     if(margin<=18)return {...s,anchor:side,side,left:side==='left'?0:left,right:side==='right'?0:right,bottom};
   }
   return snapPlacement({...s,anchor,side,left,right,bottom});
+}
+
+// A docked portrait has one persistent horizontal coordinate. Its vertical
+// position belongs to the bottom edge, including after resize and relaunch.
+export function docked(s,frame,wide){
+  const extent=208*(wide?1.28:1);
+  const limit=Math.min(frame.right-frame.left,frame.bottom-frame.top)-2;
+  const scale=Math.min(s.scale,Math.max(1,limit)/extent);
+  return {...s,scale,bottom:-14*scale,docked:true};
+}
+export function dockDrag(s,frame,wide,center){
+  const fit=docked(s,frame,wide),scale=fit.scale;
+  const half=104*scale*(wide?1.28:1);
+  const side=center<(frame.left+frame.right)/2?'left':'right';
+  const cx=clamp(center,frame.left+half,frame.right-half);
+  // The wide canvas extends equally on each side of the narrow anchor.
+  const x=cx-(side==='left'?118:260)*scale;
+  const left=x-frame.left,right=frame.right-x-378*scale;
+  return {...s,side,anchor:'free',left,right,bottom:-14*s.scale};
+}
+
+// Only the distance past the bottom edge crops the portrait. Keep the crop
+// separate from the open anchor so horizontal travel cannot change its height.
+export function gripPosition(g,wide,room,grab,bounds){
+  const {at,dx,dy}=grab;
+  const span=g.width,cx=bounds.x+g.x+span/2;
+  const minVisible=span*(wide?.27:.33)*at.z;
+  return {z:at.z,x:clamp(at.cx+dx-cx,-g.x-span*.25,bounds.width-g.x-span*.75),
+    y:clamp(at.top+dy-bounds.y-g.y,Math.max(0,room-g.height*at.z),Math.max(0,room-minVisible))};
+}
+export function providePeek({geometry,bounds},frame,s,grab){
+  const g=geometry.girl,span=g.width,cx=bounds.x+g.x+span/2;
+  const floor=frame.bottom-bounds.y,room=floor-g.y;
+  const min=Math.max(-g.x-span*.25,frame.left-cx+span*.21);
+  const max=Math.min(bounds.width-g.x-span*.75,frame.right-cx-span*.21);
+  const p=geometry.peek={room,side:cx<(frame.left+frame.right)/2?1:-1,
+    min:Math.min(min,0),max:Math.max(max,0),pinned:s.peekPinned,reveal:s.peekReveal};
+  if(grab){
+    const delta=gripPosition(g,geometry.wide,room,grab,bounds);
+    // Keep both wings inside the client area even with pointer capture
+    // beyond either edge. Carry the vertical pull in the animation only.
+    const half=span*delta.z/2;
+    delta.x=clamp(delta.x,frame.left+half-cx,frame.right-half-cx);
+    // Pulling up may reveal the rest of the portrait, never lift its feet.
+    p.drag=delta;
+  }
+  bounds.height=Math.max(bounds.height,Math.ceil(floor));
+}
+export function finishGrip(geo,grab,origin){
+  const g=geo.girl,p=geo.peek;
+  // A temporary typing pose must not become the user's new resting crop.
+  const reveal=origin.peekPinned&&grab.at.temporary
+    ?origin.peekReveal-grab.dy/g.width
+    :(p.room-p.drag.y)/g.width;
+  const pull=clamp(g.width*.16,24,48);
+  const tuck=clamp(g.width*.065,8,22);
+  if(origin.peekPinned&&Math.abs(grab.dy)<4)
+    return {peekPinned:true,peekReveal:origin.peekReveal};
+  if(grab.dy<=-pull||reveal*g.width>=g.height-(origin.peekPinned?2:tuck))
+    return {peekPinned:false,peekReveal:undefined};
+  if(origin.peekPinned||grab.dy>=tuck)
+    return {peekPinned:true,peekReveal:clamp(reveal,geo.wide?.27:.33,1)};
+  return {peekPinned:false,peekReveal:undefined};
+}
+export function shiftedGirl(g,{x=0,y=0,z=1}={}){
+  return {x:g.x+x+g.width*(1-z)/2,y:g.y+y,width:g.width*z,height:g.height*z};
+}
+
+// UIA supplies physical pixels. Use the host's own scale for both ends of the
+// interval, even if the edit and the widget are on different displays.
+export function inEditorBand(edit,host,frame,bounds,geo){
+  if(!edit||!host||!geo?.peek||!bounds)return false;
+  const {left,right,top,bottom}=edit;
+  if(!(right>left&&bottom>top&&left>=host.x&&right<=host.x+host.width&&
+    top>=host.y&&bottom<=host.y+host.height&&bottom>host.y+host.height*.5))return false;
+  const g=geo.girl,center=bounds.x+g.x+g.width/2;
+  // UIA returns the text area, without the rounded padding or toolbar.
+  // Include the visible shoulders and a margin based on the editor height.
+  const radius=g.width*.39+Math.min(g.width*.16,(bottom-top)*.5*
+    (frame.right-frame.left)/host.width);
+  const local=x=>frame.left+(x-host.x)*(frame.right-frame.left)/host.width;
+  return center+radius>local(left)&&center-radius<local(right);
 }

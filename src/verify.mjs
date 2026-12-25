@@ -102,7 +102,8 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       await waitFor(()=>log.shots[id]);
       const shot=log.shots[id];
       // Measure the same eyelid phase. A blink contracts the sclera mesh.
-      const settled=id==='left'?shot.roll< -2:id==='right'?shot.roll>2:true;
+      const settled=id==='left'?shot.roll< -2:id==='right'?shot.roll>2:
+        id==='down'?Math.abs(shot.y+8.5*1.1)<.45:id==='up'?Math.abs(shot.y-5.5*1.1)<.45:true;
       if(!gaze||!log.info.astra||(settled&&Math.min(shot.lid,shot.rightLid)>=.98))break;
       await sleep(160);
     }
@@ -116,7 +117,7 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     await sleep(ms);clearInterval(loop);
     send('sample',name+'-end');await waitFor(()=>log.frames.at(-1)?.id===name+'-end');
     const [a,b]=log.frames.slice(-2);
-    log.phases.push({name,start:a.t,end:b.t,frames:b.frames-a.frames,hz:+((b.frames-a.frames)*1000/(b.t-a.t)).toFixed(2),low:b.low,p95:b.p95,p99:b.p99,maxMs:b.maxMs,over50:b.slow});save();
+    log.phases.push({name,start:a.t,end:b.t,frames:b.frames-a.frames,seconds:b.seconds,hz:+((b.frames-a.frames)*1000/(b.t-a.t)).toFixed(2),low:b.low,p95:b.p95,p99:b.p99,maxMs:b.maxMs,over50:b.slow});save();
   }
   // Check the compositor independently from player.step. No screenshots,
   // inputs, network events or user profile are recorded by this probe.
@@ -178,6 +179,12 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     const [fps,cpu,memory]=log.panel.stats;
     assert(fps>0&&cpu>=0&&cpu<=100&&memory>0,'missing performance counters');
     const read=()=>ui('window.settings.read()');
+    const change=async key=>{
+      const prev=await read();
+      const next=await ui('window.settings.set('+JSON.stringify(key)+','+!prev[key]+')');
+      assert.equal(next[key],!prev[key],key);
+      return next;
+    };
     const toggle=async key=>{
       const prev=await read();
       await ui('document.getElementById('+JSON.stringify(key)+').click()');
@@ -189,22 +196,24 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     const before=await read();
     assert(!('model' in before));
     assert.equal(before.autoStart,true);
-    await toggle('autoStart');await toggle('autoStart');
+    await change('autoStart');await change('autoStart');
     log.panel.autoStart=(await read()).autoStart;
     assert.equal(before.autoUpdate,true);
-    assert.equal((await toggle('autoUpdate')).autoUpdate,false);
-    assert.equal((await toggle('autoUpdate')).autoUpdate,true);
+    assert.equal((await change('autoUpdate')).autoUpdate,false);
+    assert.equal((await change('autoUpdate')).autoUpdate,true);
     log.panel.autoUpdate=true;
     if(!before.followHost){
       await toggle('followHost');
-      // Capture an actual tracking interval, including the rolling 1% low.
+      await toggle('typingAvoid');await toggle('typingAvoid');
+      await toggle('idlePeek');await toggle('idlePeek');
+      // Capture an actual tracking interval with both options available.
       await phase('panel-follow',2600,t=>send('cursor',{x:.6*Math.sin(t/480),y:.15,inside:true}));
       writeFileSync(join(dir,mode+'-follow-panel.png'),(await box.webContents.capturePage()).toPNG());
       send('cursor',{x:0,y:0,inside:false});
       await toggle('followHost');
     }
     async function trim(value,id){
-      await ui("(()=>{const el=document.getElementById('trim');el.value="+value+";el.dispatchEvent(new Event('change'));})()");
+      await ui("window.settings.set('trim',"+value+")");
       await sleep(140);assert.equal((await read()).trim,value);
       await snap(id);
       const shot=log.shots[id];
@@ -216,11 +225,11 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     await ui("window.settings.set('lens',.75)");await snap('distant');
     await ui("window.settings.set('lens',1)");await trim(before.trim,'trimmed');
     const selectFraming=async n=>{
-      await ui("(()=>{const el=document.getElementById('zoom');el.value='"+n+"';el.dispatchEvent(new Event('change'));})()");
+      await ui("window.settings.set('zoom',"+n+")");
       await sleep(155);assert.equal((await read()).zoom,n);
     };
     await selectFraming(2.25);
-    assert(!await ui("document.getElementById('trim').disabled"));
+
     send('cursor',{x:1,y:1,inside:false});
     await snap('closeup');
     assert(log.shots.closeup.width<log.shots.center.width);
@@ -230,10 +239,8 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     await snap('reopen');
     assert.equal(log.shots.reopen.width,log.shots.center.width);
     assert(opaque(mask(),.5,.31)&&!opaque(mask(),.01,.01));
-    assert.equal(await ui("document.getElementById('extra').open"),false);
-    await ui("document.querySelector('#extra summary').click()");
-    assert.equal(await ui("document.getElementById('extra').open"),true);
-    await toggle('typingGlance');await toggle('typingGlance');
+    assert(await ui("!document.querySelector('#adapter,details')&&!!document.getElementById('more')&&document.documentElement.scrollHeight<=innerHeight+1"));
+    await change('typingGlance');await change('typingGlance');
     for(const [name,expected] of [['lively',[2,1,20]],['quiet',[5,2,90]],['calm',[3,1.5,45]],['auto',[3,1.5,45]]]){
       await ui("window.settings.set('rhythm','"+name+"')");
       const v=await read();
@@ -243,24 +250,23 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     assert.equal(manual.rhythm,'custom');assert.equal(manual.returnDelay,1.7);
     await ui("window.settings.set('rhythm','auto')");
     log.panel.typing=true;
-    for(const k of ['followMouse','glances','rub','touch','stars','companion','quotaLook','wingMotion','naps','signals','followHost','reactions']){
-      await toggle(k);await toggle(k);
+    const controls={typingAvoid:false,idlePeek:true,peekSpeed:480,peekHeight:85,peekPosition:-15,peekHold:1.7,
+      expressionStyle:'playful',expressionChance:85,expressionStrength:135};
+    for(const [key,value] of Object.entries(controls)){
+      const next=await ui('window.settings.set('+JSON.stringify(key)+','+JSON.stringify(value)+')');
+      assert.equal(next[key],value,key);
+      await ui('window.settings.set('+JSON.stringify(key)+','+JSON.stringify(before[key])+')');
     }
-    const chooseIdle=async value=>{
-      await ui("(()=>{const el=document.getElementById('idleMode');el.value="+JSON.stringify(value)+";el.dispatchEvent(new Event('change'));})()");
-      let now=await read();
-      for(let i=0;i<24&&now.idleMode!==value;i++){await sleep(35);now=await read();}
-      assert.equal(now.idleMode,value);
-      assert.equal(now.saver,value==='saver');
-      assert.equal(now.adaptive,value!=='constant');
-    };
-    await chooseIdle('constant');
-    await chooseIdle('saver');await sleep(1250);await phase('saver',1450);
-    log.panel.saverHz=log.phases.at(-1).hz;
-    assert(log.panel.saverHz>=2&&log.panel.saverHz<13);
-    await chooseIdle('adaptive');
+    log.panel.peek=true;
+    for(const k of ['followMouse','glances','rub','touch','stars','companion','quotaLook','wingMotion','naps','signals','followHost','reactions']){
+      await change(k);await change(k);
+    }
+    assert(!await ui("!!document.getElementById('idleMode')"));
+    assert.equal(before.followStrength,1.1);
+    assert.equal(before.frameLimit,60);
+    assert(!('saver' in before||'adaptive' in before||'idleMode' in before));
     assert.deepEqual(await read(),before);
-    await toggle('stars');
+    await change('stars');
     await ui("window.settings.set('frameLimit',50)");
     await ui("document.getElementById('reset').click()");
     assert(await ui("document.getElementById('resetDialog').open"));
@@ -274,7 +280,7 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     assert(await finished(),'reset did not finish');
     const restored=await read();
     assert.equal(restored.loading,false);
-    assert.equal(restored.frameLimit,60);assert.equal(restored.stars,true);
+    assert.equal(restored.followStrength,1.1);assert.equal(restored.frameLimit,60);assert.equal(restored.stars,true);
     assert.equal(restored.mode,'full');
     log.panel.restore=true;
     panel.close();await sleep(180);assert(!panel.sampling);
@@ -370,7 +376,7 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       send('cursor',{x:-1,y:-1,inside:false});await snap('maxdown');
       assert(log.shots.maxdown.y< -9&&log.shots.maxdown.y>= -10.3);
       send('cursor',{x:0,y:0,inside:false});
-      await set('followStrength',1);
+      await set('followStrength',1.1);
     }
     await set('frameLimit',50);assert.equal((await read()).frameLimit,50);
     await set('frameLimit',60);
@@ -442,7 +448,6 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       clearTimeout(timer);log.passed=true;save();app.quit();return;
     }
     if(process.argv.includes('--cost4')){
-      if(process.argv.includes('--constant'))await applySetting('adaptive',false);
       await sleep(1500);
       const move=t=>send('cursor',{x:.86*Math.sin(t*.004),y:.6*Math.cos(t*.002),inside:false});
       await phase('cold',5600,move);
@@ -450,10 +455,13 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       await phase('quiet',6200);await sleep(15800);
       await phase('settled',7100);
       await phase('again',6500,move);
-      const fixed=process.argv.includes('--constant');
-      const rate=n=>log.phases.find(p=>p.name===n).hz;
-      assert(fixed?rate('settled')>44:rate('quiet')<=33&&rate('settled')<=22);
-      assert(rate('again')>43);
+      send('state','sleep');await phase('nap',4100);
+      send('state','idle');await phase('wake',2400);
+      const target=info.target;
+      for(const p of log.phases){
+        assert(p.hz>=target*.90,p.name+' average '+p.hz);
+        assert(p.seconds.filter(n=>n>=target-2).length>p.seconds.length/2,p.name+' sustained '+p.seconds);
+      }
       clearTimeout(timer);log.passed=true;save();app.quit();return;
     }
     if(process.argv.includes('--visits')){
@@ -507,9 +515,9 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         assert(values[1]<.7&&values[1]>.3,'sleepy eyelid median '+lid+' '+values);
       }
       send('state','sleep');await sleep(1800);await snap('sleeping');
-      assert(p.sleeping.hz===12&&p.sleeping.fold>.9);
+      assert(p.sleeping.hz===info.target&&p.sleeping.fold>.9);
       send('doze',0);send('state','idle');await snap('wake',320);
-      assert(p.wake.lid-p.wake.rightLid>.35);
+      assert(p.wake.lid>.3&&p.wake.lid<.99&&Math.abs(p.wake.lid-p.wake.rightLid)<.01);
       await snap('awake',1330);
       assert(Math.abs(p.awake.y)<1&&p.awake.lid>.92);
       await applySetting('trim',30);send('stars',1);await snap('croppedwings');
@@ -566,10 +574,15 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         send('reactionEnd');await sleep(1300);await snap('cancelled');
         assert(!q.rubbing.reaction&&!q.cancelled.reaction);
         // Keep reversing while the first wing stroke is in flight.
-        let turn=0;
-        const shake=setInterval(()=>send('cursor',{x:.6*Math.sin(++turn*.6),y:0,inside:true,near:true}),20);
+        const start=performance.now();
+        log.turns=[];
+        const shake=setInterval(()=>{
+          const elapsed=performance.now()-start;
+          log.turns.push(Math.round(elapsed));
+          send('cursor',{x:.6*Math.sin(elapsed*.03),y:0,inside:true,near:true});
+        },20);
         try{await snap('shaking');}finally{clearInterval(shake);}
-        assert(q.shaking.lift>.4&&q.shaking.star<.1,'repeated turns blocked the wing stroke');
+        assert(q.shaking.lift>.4&&q.shaking.star<.1&&q.shaking.wingAge>200,'repeated turns blocked the wing stroke');
         send('cursor',{x:0,y:0,inside:false});
         send('wings');await snap('spread');
         assert(q.spread.lift>.65&&q.spread.star<.1);
@@ -578,7 +591,7 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         send('cursor',{x:1,y:1,inside:false});send('stars',1);await snap('still');
         assert(q.still.lid<.1&&q.still.star<.1);
         send('state','idle');send('cursor',{x:0,y:0,inside:false});await snap('waking',340);
-        assert(q.waking.lid-q.waking.rightLid>.35&&q.waking.y< -2);
+        assert(Math.abs(q.waking.lid-q.waking.rightLid)<.01&&q.waking.lid>.35&&q.waking.lid<.99&&q.waking.y< -2);
         await snap('awake',1190);
         assert(q.awake.fold<.05&&Math.abs(q.awake.y)<1);
         send('stars',1);await snap('excited');assert(q.excited.lift>.5&&q.excited.star>.8);
@@ -587,6 +600,15 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         assert(q.close.lift===0&&q.close.fold===0&&q.close.star>.8);
         send('state','sleep');await sleep(850);await snap('closenap');
         assert(q.closenap.fold===0&&q.closenap.lid<.1);
+        // Request an actual expression before the original wake finishes.
+        send('state','idle');await sleep(285);send('stretch');await snap('wakestretch',590);
+        assert(q.wakestretch.stretch&&q.wakestretch.lid<.1&&q.wakestretch.rightLid<.1);
+        await applySetting('companion',false);
+        send('state','sleep');await sleep(1250);
+        send('state','idle');await sleep(85);send('gesture','cheek');await snap('wakecheek',35);
+        assert(q.wakecheek.lid<.7&&Math.abs(q.wakecheek.lid-q.wakecheek.rightLid)<.01);
+        await snap('wakeend',850);
+        assert(q.wakeend.lid>.9&&q.wakeend.rightLid>.9);
         clearTimeout(timer);log.passed=true;save();app.quit();return;
       }
       if(process.argv.includes('--verify')&&process.argv.includes('--current')){
@@ -616,7 +638,9 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         }
         assert(Math.abs(log.shots.right.roll-log.shots.left.roll)>4);
         // Y changes foreshortening. Compare turns at the same pitch separately.
-        assert(log.shots.down.y< -7&&log.shots.down.y> -9);
+        // The 110% preset resolves to -9.35° and +6.05° after smoothing.
+        assert(Math.abs(log.shots.down.y+8.5*1.1)<.45);
+        assert(Math.abs(log.shots.up.y-5.5*1.1)<.45);
         assert(log.shots.down.eyeV-log.shots.up.eyeV>.045,'insufficient vertical travel');
         assert(log.shots.right.eyeU-log.shots.left.eyeU>.048,'insufficient lateral travel');
         assert(log.shots.right.bodyRoll>1.6&&log.shots.left.bodyRoll< -1.6);

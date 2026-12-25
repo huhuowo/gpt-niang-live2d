@@ -2,8 +2,8 @@ import {gestureDuration} from './attention.mjs';
 import {winkPose} from './expressions.mjs';
 // All coordinates in this module are device-independent. Only the drawing buffer uses physical pixels.
 export const budgets = {
-  lite: {texture:384, minimum:320, maximum:640, active:60, idle:60, saver:4},
-  full: {texture:0, minimum:448, maximum:1536, active:60, idle:60, saver:8}
+  lite: {texture:384, minimum:320, maximum:640},
+  full: {texture:0, minimum:448, maximum:1536}
 };
 const clamp = (x,min=-1,max=1)=>Math.max(min,Math.min(max,x));
 export function resolution(mode,logical,dpr){
@@ -94,4 +94,44 @@ export function opaque(mask,u,v){
   if(!mask||u<0||u>=1||v<0||v>=1)return false;
   const w=Math.sqrt(mask.length);
   return mask[Math.floor(v*w)*w+Math.floor(u*w)]>=30;
+}
+
+// Native DIP regions are active even before the first mouse move. Windows
+// clips painting to the same shape, so overlap adjacent strips on fractional
+// DPI displays and retain a small margin for movement and antialiasing.
+export function hitShape(mask,girl,room,card){
+  const rects=[];
+  function strips(alpha,cols,rows,g,pad,flip=false,floor=Infinity){
+    if(!alpha||!g||g.width<=0||g.height<=0)return;
+    const w=g.width/cols,h=g.height/rows;
+    const seen=new Map();
+    for(let j=0;j<rows;j++){
+      const top=Math.floor(g.y+j*h-pad);
+      const bottom=Math.ceil(Math.min(floor,g.y+(j+1)*h+pad));
+      if(top>=bottom)break;
+      for(let i=0;i<cols;){
+        if(!alpha[j*cols+i]){i++;continue;}
+        const start=i++;
+        while(i<cols&&alpha[j*cols+i])i++;
+        const x=Math.floor(g.x+(flip?cols-i:start)*w-pad);
+        const right=Math.ceil(g.x+(flip?cols-start:i)*w+pad);
+        const key=x*65536+right;
+        const last=seen.get(key);
+        if(last&&last.y+last.height>=top)last.height=bottom-last.y;
+        else{
+          const r={x,y:top,width:right-x,height:bottom-top};
+          rects.push(r);seen.set(key,r);
+        }
+      }
+    }
+  }
+  if(girl)strips(mask,104,104,girl,Math.max(3,girl.width*.024),false,room);
+  if(card){
+    strips(card.outline,131,86,card,3,card.flip);
+    for(const d of card.dots??[]){
+      const x=Math.floor(d.cx-d.rx)-2,y=Math.floor(d.cy-d.ry)-2;
+      rects.push({x,y,width:Math.ceil(2*d.rx)+5,height:Math.ceil(2*d.ry)+5});
+    }
+  }
+  return rects;
 }

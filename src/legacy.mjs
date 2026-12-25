@@ -67,6 +67,22 @@ export function desktopMesh(rig,mode){
   });
   return {...rig,parts};
 }
+// Two Astra overlays only appear above a pitch threshold. An invisible
+// mask or bound part may still drive geometry elsewhere.
+export function hiddenUntilPitch(parts){
+  const gates=new Map();
+  if(parts.some(p=>p.meta.grip))return gates;
+  for(const part of parts){
+    const {meta}=part,axis=meta.angleOpacity?.y;
+    if(meta.id!=='face_rim'&&meta.id!=='body_neck_light')continue;
+    if(part.glued||part.blendOpacity||meta.drape||meta.clipBy||
+       parts.some(p=>p.meta.clipBy===meta.id))continue;
+    if(axis?.minOpacity===0&&Number.isFinite(axis.fadeInStart)&&axis.fadeInEnd>axis.fadeInStart)
+      gates.set(part,axis.fadeInStart);
+  }
+  return gates;
+}
+
 export function adaptRig(rig){
   const head=rig.head9Axis;
   if(!head||head.deformers||rig.deformers||(!head.parts&&!head.groups))return rig;

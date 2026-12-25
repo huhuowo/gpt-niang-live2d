@@ -40,17 +40,50 @@ function counters(){
   };
 }
 
-export function createPanel({here,adapter,read,apply,visible,request,preview,hiddenReason}){
-  let panel=null,timer,followup,sample,usage;
+// Use the actual outer window size, including the platform title bar.
+function position(box,area,avoid){
+  const {width,height}=box.getBounds(),gap=12;
+  const fit=(v,start,extent,size)=>Math.round(Math.max(start,Math.min(v,start+extent-size)));
+  const x=avoid.x+(avoid.width-width)/2,y=avoid.y+(avoid.height-height)/2;
+  const choices=[[avoid.x-width-gap,y],[avoid.x+avoid.width+gap,y],
+    [x,avoid.y-height-gap],[x,avoid.y+avoid.height+gap]];
+  const overlap=(a,n,b,m)=>Math.max(0,Math.min(a+n,b+m+gap)-Math.max(a,b-gap));
+  let best;
+  for(const [left,top] of choices){
+    const u=fit(left,area.x,area.width,width),v=fit(top,area.y,area.height,height);
+    const cost=overlap(u,width,avoid.x,avoid.width)*overlap(v,height,avoid.y,avoid.height);
+    if(!best||cost<best.cost)best={u,v,cost};
+  }
+  box.setPosition(best.u,best.v,false);
+}
+
+export function createPanel({here,read,apply,visible,request,preview,hiddenReason,more,avoid}){
+  let panel=null,timer,followup,sample,usage,latest,opening;
+  const publish=()=>{
+    if(!timer||!panel||panel.isDestroyed()||!latest)return;
+    panel.webContents.send('panel:stats',{...usage,...latest,reason:hiddenReason?.()});
+  };
   const meter=createFrameMeter(request,frames=>{
-    if(!timer||!panel||panel.isDestroyed())return;
-    panel.webContents.send('panel:stats',{...usage,...frames,adapter:adapter(),reason:hiddenReason?.()});
+    latest=frames;
+    if(!opening)publish();
   });
   const check=e=>{
     if(!panel||panel.isDestroyed()||e.sender!==panel.webContents||e.senderFrame!==e.sender.mainFrame)
       throw Error('unavailable');
   };
-  ipcMain.handle('panel:read',e=>{check(e);return read();});
+  ipcMain.handle('panel:read',e=>{
+    check(e);
+    if(opening){resources();publish();}
+    return read();
+  });
+  ipcMain.on('panel:ready',e=>{
+    if(panel&&!panel.isDestroyed()&&e.sender===panel.webContents&&e.senderFrame===e.sender.mainFrame)opening?.();
+  });
+  ipcMain.handle('panel:more',e=>{
+    check(e);
+    if(!panel.isVisible()||typeof more!=='function')throw Error('unavailable');
+    more(panel);
+  });
   ipcMain.handle('panel:set',async(e,key,value)=>{
     check(e);
     if(!validOption(key,value)||read().loading)throw Error('invalid option');
@@ -58,11 +91,12 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
     return read();
   });
   ipcMain.on('panel:preview',(e,key,value)=>{
-    if(panel&&!panel.isDestroyed()&&e.sender===panel.webContents&&['scale','bubbleScale','trim','lens'].includes(key)&&validOption(key,value)&&!read().loading)preview(key,value);
+    if(panel&&!panel.isDestroyed()&&e.sender===panel.webContents&&e.senderFrame===e.sender.mainFrame&&
+      ['scale','bubbleScale','trim','lens'].includes(key)&&validOption(key,value)&&!read().loading)preview(key,value);
   });
   const stop=()=>{
     clearInterval(timer);clearTimeout(followup);
-    timer=followup=sample=usage=null;meter.reset();
+    timer=followup=sample=usage=latest=null;meter.reset();
   };
   function resources(){
     try{sample??=counters();usage=sample();}
@@ -86,7 +120,7 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
     // Establish an FPS reading soon after a new baseline, including when
     // the automatic frame limit changes while opening the settings panel.
     clearTimeout(followup);
-    followup=setTimeout(()=>{if(timer)meter.sample(visible());},250);
+    followup=setTimeout(stats,200);
   }
   function start(){
     if(timer||!panel)return;
@@ -97,33 +131,56 @@ export function createPanel({here,adapter,read,apply,visible,request,preview,hid
   }
   function open({inactive=false}={}){
     if(panel){
+      if(opening)return panel;
       if(panel.isMinimized())panel.restore();
       panel.show();panel.focus();return panel;
     }
-    const area=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width:460,height:Math.min(868,area.height-52),
+    const anchor=avoid?.();
+    const area=(anchor?screen.getDisplayMatching(anchor):screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea;
+    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width:Math.min(398,area.width-24),height:Math.min(362,area.height-52),
+      x:area.x+12,y:area.y+12,
       useContentSize:true,autoHideMenuBar:true,resizable:false,show:false,backgroundColor:'#100e17',
       webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'panel-preload.cjs')}});
     panel.removeMenu();
     panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     panel.webContents.on('will-navigate',e=>e.preventDefault());
-    panel.on('closed',()=>{stop();panel=null;});
+    panel.on('closed',()=>{stop();opening=null;panel=null;});
     panel.on('minimize',stop);panel.on('hide',stop);
     panel.on('restore',start);panel.on('show',start);
     const box=panel;
-    if(inactive){
-      box.setPosition(area.x+area.width-box.getBounds().width-12,area.y+12);
-      box.setIgnoreMouseEvents(true);
-    }
+    if(anchor)position(box,area,anchor);
+    else if(inactive)box.setPosition(area.x+area.width-box.getBounds().width-12,area.y+12);
+    else box.center();
+    if(inactive)box.setIgnoreMouseEvents(true);
+    let painted=false,loaded=false;
+    const present=()=>{
+      if(!painted||!loaded||panel!==box||box.isDestroyed()||!opening)return;
+      opening=null;
+      publish();
+      const show=()=>inactive?box.showInactive():box.show();
+      show();
+      // SW_HIDE in STARTUPINFO can consume the first native ShowWindow.
+      // Do not reopen a window the user has closed or minimized.
+      if(!box.isVisible())setImmediate(()=>{
+        if(panel===box&&!box.isDestroyed()&&!box.isMinimized()&&!box.isVisible())show();
+      });
+    };
+    opening=()=>{loaded=true;present();};
     box.once('ready-to-show',()=>{
-      if(panel===box&&!box.isDestroyed())inactive?box.showInactive():box.show();
+      painted=true;present();
+      // If the preload failed, the page can explain the error but cannot
+      // send panel:ready. Never leave that error in an invisible window.
+      if(opening)setTimeout(()=>{if(panel===box)opening?.();},1000).unref();
     });
-    panel.loadFile(join(here,'panel.html'));
+    // Establish counter baselines while the hidden window loads. Never wait
+    // for a second FPS sample or resize after the panel first appears.
+    box.loadFile(join(here,'panel.html')).catch(()=>{if(!box.isDestroyed())box.close();});
+    start();
     return panel;
   }
   return {open,close:()=>panel?.close(),
     change(){if(panel&&!panel.isDestroyed())panel.webContents.send('panel:change',read());},
     frames,reset,
-    get sampling(){return !!timer;}
+    get sampling(){return !!timer&&!opening;}
   };
 }

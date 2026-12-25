@@ -1,11 +1,11 @@
-*{box-sizing:border-box}
+/* Keep the user's normal system arrow, including during pointer capture. */
+*{box-sizing:border-box;cursor:default}
 body{margin:0;background:transparent;overflow:hidden;color:#432e58;font:15px "Microsoft YaHei UI",sans-serif;user-select:none}
-#pet{position:absolute;cursor:grab;touch-action:none}
-#pet:active{cursor:grabbing}
+#pet{position:absolute;touch-action:none}
 /* Adapted from GPT-Niang Windows JS widget.css. MIT, see ../lib/LICENSE. */
 #card{position:absolute;width:262px;height:172px;transform-origin:0 0;pointer-events:none;color:#745a98}
 #cloud,#cloud svg{position:absolute;inset:0}
-#cloud path{pointer-events:visiblePainted;cursor:pointer}
+#cloud path{pointer-events:visiblePainted}
 .flip svg{transform:scaleX(-1)}
 #scene {
   position: absolute;
@@ -44,7 +44,6 @@ button {
   background: transparent;
   color: #79659a;
   border-radius: 6px;
-  cursor: pointer;
   font: inherit;
   padding: 0;
 }
@@ -107,10 +106,10 @@ button:hover {
   pointer-events: none;
 }
 
-#scene{pointer-events:auto;cursor:pointer}
+#scene{pointer-events:auto}
 #saying{font:700 20px/1.23 'Microsoft YaHei UI',sans-serif;text-align:center;overflow-wrap:anywhere;max-height:134px;text-wrap:balance;flex:none}
 #rows{font-size:13px}
-.tail{position:absolute;pointer-events:auto;cursor:pointer}
+.tail{position:absolute;pointer-events:auto}
 #far{width:21px;height:16px;top:176px;left:172px}
 #near{width:14px;height:12px;top:198px;left:193px;border-width:4px}
 .flip #far{left:69px}

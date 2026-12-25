@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {features,panelState,validOption,createRate,createFrameMeter,idleFlags,idleMode,startupMode,restoredSettings} from '../src/settings.mjs';
+import {features,panelState,validOption,createRate,createFrameMeter,startupMode,restoredSettings} from '../src/settings.mjs';
 import {pacing} from '../src/pacing.mjs';
 import {createAttention} from '../src/attention.mjs';
 import {trimmedView} from '../src/character.mjs';
@@ -15,12 +15,14 @@ test('first launch defaults to full, saves user choice, and respects explicit la
   assert.equal(startupMode(undefined,[],true),'lite');
   assert.equal(startupMode(undefined,['--full'],true),'full');
 });
-test('one idle setting represents all existing power choices without ambiguous switches',()=>{
-  assert.equal(idleMode({}),'adaptive');
-  assert.equal(idleMode({adaptive:false,saver:true}),'saver');
-  assert.equal(idleMode({adaptive:false}),'constant');
-  for(const value of ['adaptive','saver','constant'])assert.equal(idleMode(idleFlags(value)),value);
-  for(const value of [true,'on',undefined,''])assert.throws(()=>idleFlags(value));
+test('legacy power settings cannot change the target, cross IPC or be set again',()=>{
+  for(const key of ['adaptive','saver','idleMode']){
+    for(const value of [false,true,'saver','adaptive','constant']){
+      const old={[key]:value,frameLimit:50};
+      assert.equal(features(old).frameLimit,50);
+      assert(!validOption(key,value)&&!(key in features(old))&&!(key in panelState(old,{})));
+    }
+  }
 });
 test('restore defaults keeps the model, anchor, position, startup and update preferences',()=>{
   const saved={...locationSettings({scale:1.2,side:'right',anchor:'right',right:38,bottom:10}),
@@ -33,7 +35,7 @@ test('restore defaults keeps the model, anchor, position, startup and update pre
   assert.equal(restored.zoom,undefined);assert.equal(restored.autoQuoteEnabled,false);
   assert.equal(restored.showTray,false);
   assert(restored.stars&&restored.soundOn&&restored.followHost&&restored.followMouse);
-  assert.equal(idleMode(restored),'adaptive');
+  assert(!('saver' in restored));assert.equal(restored.followStrength,1.1);
   assert.deepEqual(restoredSettings(restored),restored);
   assert(validOption('resetDefaults',true)&&!validOption('resetDefaults','true'));
   assert.equal(saved.mode,'lite');
@@ -73,7 +75,7 @@ test('panel data contains only typed options, never model or account data',()=>{
   assert.equal(panelState({...options,zoom:1},{astra:true}).whole,true);
   assert.equal(panelState(options,{astra:false}).zoom,1);
 });
-test('framing is numeric and independent from the four default-enabled features',()=>{
+test('framing is numeric and independent from the default-enabled features',()=>{
   assert(!validOption('wings',true));
   assert(!('wings' in features({wings:true})));
   for(const zoom of [0,1,1.94,2.25,2.6]){
@@ -84,87 +86,66 @@ test('framing is numeric and independent from the four default-enabled features'
     assert.equal(state.wingMotion,false);
   }
   for(const zoom of ['0','1.94',2,1.95,Infinity,null,undefined,false])assert(!validOption('zoom',zoom));
-  for(const key of ['adaptive','companion','quotaLook','wingMotion']){
+  for(const key of ['companion','quotaLook','wingMotion']){
     assert.equal(features()[key],true);
     assert.equal(features({[key]:false})[key],false);
     assert(validOption(key,false)&&validOption(key,true)&&!validOption(key,1));
   }
 });
-test('the panel sends numeric zoom commands and preserves disabled preferences',async t=>{
+test('typing avoidance and opt-in idle peeking are independent of companionship',()=>{
+  const old={peekMode:'both',peekIdle:90,companion:false,typingGlance:false};
+  assert.equal(features(old).typingAvoid,true);
+  assert.equal(panelState(old,{}).typingAvoid,true);
+  assert.equal(features(old).idlePeek,false);
+  assert.equal(panelState(old,{}).idlePeek,false);
+  assert(!validOption('peekMode','both'));
+  assert(!('peekMode' in features(old))&&!('peekMode' in panelState(old,{})));
+  assert.equal(features().peekIdle,15);
+  for(const n of [3,15,120])assert(validOption('peekIdle',n));
+  for(const n of [2,30.5,121,'15'])assert(!validOption('peekIdle',n));
+  for(const value of [true,false,null,0,1,'false','true',undefined]){
+    assert.equal(validOption('typingAvoid',value),typeof value==='boolean');
+    assert.equal(features({...old,typingAvoid:value}).typingAvoid,value!==false);
+    assert.equal(validOption('idlePeek',value),typeof value==='boolean');
+    assert.equal(features({...old,idlePeek:value}).idlePeek,value===true);
+  }
+  const reset=restoredSettings({...locationSettings({}),typingAvoid:false,idlePeek:true});
+  assert.equal(reset.typingAvoid,true);
+  assert.equal(reset.idlePeek,false);
+});
+test('peek and expression settings survive reload, reject invalid data and restore defaults',()=>{
+  const defaults={peekPosition:0,peekHeight:100,peekSpeed:650,peekHold:3,
+    expressionChance:55,expressionStrength:100,expressionStyle:'natural'};
+  const chosen={peekPosition:-32,peekHeight:128,peekSpeed:777,peekHold:2.5,
+    expressionChance:0,expressionStrength:150,expressionStyle:'playful'};
+  const saved=JSON.parse(JSON.stringify(features({...chosen,companion:false})));
+  const panel=panelState({...saved,followHost:false,zoom:1},{astra:true});
+  const reset=restoredSettings({...locationSettings({scale:1}),...chosen});
+  for(const [key,value] of Object.entries(defaults)){
+    assert.equal(features()[key],value,key);
+    assert.equal(panel[key],chosen[key],key);
+    assert.equal(reset[key],value,key);
+    for(const invalid of [null,NaN,Infinity,true,false,'',{},[value],'unknown']){
+      assert(!validOption(key,invalid),key);
+      assert.equal(features({[key]:invalid})[key],value,key);
+    }
+  }
+  for(const expressionStyle of ['natural','playful','calm'])assert.equal(features({expressionStyle}).expressionStyle,expressionStyle);
+  for(const [key,min,max] of [['peekPosition',-100,100],['peekHeight',55,140],['peekSpeed',250,1400],
+    ['peekHold',1,12],['expressionChance',0,100],['expressionStrength',0,150]]){
+    for(const value of [min,max])assert(validOption(key,value),key);
+    for(const value of [min-1,max+1,String(min)])assert(!validOption(key,value),key);
+    assert.equal(validOption(key,min+.5),key==='peekHold',key);
+  }
+});
+test('right-click opens a single concise panel, without the GPU model or an advanced wall',()=>{
   const html=readFileSync(new URL('../src/panel.html',import.meta.url),'utf8');
-  assert.doesNotMatch(html,/\stitle=|id="wings"/);
-  const nodes={},fields=[],calls=[];
-  for(const [,tag,id,attrs] of html.matchAll(/<(\w+)\b[^>]*?\bid="([^"]+)"([^>]*)>/g)){
-    assert(!nodes[id]);
-    nodes[id]={
-      id,type:attrs.match(/type="(\w+)"/)?.[1]??tag,
-      get valueAsNumber(){return Number(this.value);},
-      setAttribute(){},addEventListener(name,fn){this[name]=fn;},
-    };
-    if(tag==='input'||tag==='select')fields.push(nodes[id]);
-  }
-  nodes.controls.querySelectorAll=()=>fields;
-  const previous={window:globalThis.window,document:globalThis.document};
-  t.after(()=>Object.assign(globalThis,previous));
-  let notify;
-  const prefs={mode:'lite',scale:.85,followHost:true};
-  const read=(astra=true)=>panelState(prefs,{astra,music:false,loading:false});
-  globalThis.document={getElementById:id=>nodes[id]};
-  globalThis.window={settings:{
-    read:async()=>read(),onStats(){},onChange(fn){notify=fn;},
-    async set(key,value){
-      calls.push([key,value]);
-      if(key==='idleMode')Object.assign(prefs,idleFlags(value));
-      else prefs[key]=key==='zoom'&&value===0?undefined:value;
-      return read();
-    },
-  }};
-  await import('../src/panel.mjs');
-  assert.equal(nodes.autoUpdate.checked,true);
-  assert.equal(nodes.updateStatus.textContent,'仅稳定版 · 下次启动生效');
-  notify({...read(),updateStatus:'已准备好 <v1.2.3>'});
-  assert.equal(nodes.updateStatus.textContent,'已准备好 <v1.2.3>');
-  for(const checked of [false,true]){
-    nodes.autoUpdate.checked=checked;
-    await nodes.autoUpdate.change();
-    assert.deepEqual(calls.pop(),['autoUpdate',checked]);
-    assert.equal(nodes.autoUpdate.checked,checked);
-    assert.equal(nodes.autoStart.checked,true);
-    assert.equal(nodes.updateStatus.textContent,'仅稳定版 · 下次启动生效');
-  }
-  assert.equal(nodes.showTray.checked,false);
-  for(const checked of [true,false]){
-    nodes.showTray.checked=checked;
-    await nodes.showTray.change();
-    assert.deepEqual(calls.pop(),['showTray',checked]);
-    assert.equal(nodes.showTray.checked,checked);
-    assert.equal(nodes.followHost.checked,true);
-  }
-  assert.equal(nodes.zoom.value,'0');
-  assert.equal(nodes.wingMotion.disabled,false);
-  for(const value of [1,1.94,2.25,2.6,0]){
-    nodes.zoom.value=String(value);
-    await nodes.zoom.change();
-    assert.deepEqual(calls.pop(),['zoom',value]);
-    assert.equal(nodes.trim.disabled,value===1);
-    assert.equal(nodes.lens.disabled,value===1);
-    assert.equal(nodes.wingMotion.disabled,value!==0);
-    assert.equal(nodes.wingMotion.checked,true);
-  }
-  assert(!nodes.saver&&!nodes.adaptive);
-  assert.equal(nodes.idleMode.value,'adaptive');
-  for(const next of ['constant','saver','adaptive']){
-    nodes.idleMode.value=next;
-    await nodes.idleMode.change();
-    assert.deepEqual(calls.pop(),['idleMode',next]);
-    assert.equal(nodes.idleMode.value,next);
-  }
-  assert.equal(nodes.idleHint.textContent,'30 → 20 FPS');
-  notify(read(false));
-  assert.equal(nodes.zoom.value,'1');
-  for(const id of ['zoomWide','wingMotion','companion','quotaLook','naps','reactions','glances','followStrength','lens','trim']){
-    assert.equal(nodes[id].disabled,true,id);
-  }
+  assert.doesNotMatch(html,/<details|id="adapter"|id="idleMode"/);
+  const controls=Array.from(html.matchAll(/<(?:input|select)\b[^>]*?\bid="(\w+)"/g),m=>m[1]);
+  assert.deepEqual(controls.sort(),['followHost','idlePeek','mode','scale','typingAvoid']);
+  for(const id of ['fps','cpu','memory','more','reset'])assert(html.includes('id="'+id+'"'));
+  const src=readFileSync(new URL('../src/main.mjs',import.meta.url),'utf8');
+  assert.match(src,/if\(k==='menu'\)panel\.open\(\)/);
 });
 test('bottom trim preserves scale and the lower anchor in both portrait frames',()=>{
   const s=locationSettings({scale:1.2});
@@ -172,8 +153,8 @@ test('bottom trim preserves scale and the lower anchor in both portrait frames',
   const girl=(trim,wide)=>locate({...s,trim},frame,wide).geometry.girl;
   const full=girl(0,true);
   assert.equal(features().trim,3);
-  assert.equal(features().followStrength,1);
-  for(const n of [0,.55,1.2])assert.equal(features({followStrength:n}).followStrength,n);
+  assert.equal(features().followStrength,1.1);
+  for(const n of [0,.55,1,1.1,1.2])assert.equal(features({followStrength:n}).followStrength,n);
   for(const n of [-.1,1.3,'1',Infinity,null])assert(!validOption('followStrength',n));
   assert.equal(features().lens,1);
   assert(validOption('lens',.75)&&validOption('lens',1.3));

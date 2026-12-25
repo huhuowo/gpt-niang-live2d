@@ -1,9 +1,17 @@
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {bubbleHit} from '../src/bubble-layout.mjs';
 import {defaultSize,defaultBubbleSize,drag,initialSettings,linkedScale,locate,locationSettings,resized,sizePreference} from '../src/position.mjs';
 import {quoteBook} from '../src/quotes.mjs';
 import {expression,moods} from '../src/expressions.mjs';
+
+test('the overlay uses one system arrow for the character, capture, bubble and controls',()=>{
+  const css=readFileSync(new URL('../src/style.css',import.meta.url),'utf8');
+  assert.match(css,/\*\s*\{[^}]*cursor:\s*default\b/);
+  assert.deepEqual([...css.matchAll(/\bcursor:\s*([^;}]+)/g)].map(m=>m[1].trim()),['default']);
+  assert.match(css,/#pet\{[^}]*touch-action:none/);
+});
 
 test('quota and quote stay in the visible window after cropping, scaling and edge docking',()=>{
   const frame={left:-1670,right:-200,top:-65,bottom:776};

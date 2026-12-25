@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {animate} from '../src/motion.mjs';
 import {expression} from '../src/expressions.mjs';
-import {createActing} from '../src/behavior.mjs';
+import {createActing,createWake} from '../src/behavior.mjs';
 import {createWinkLids} from '../src/character.mjs';
 
 function frame(resolve,now,action,multiplier=1){
@@ -16,6 +16,35 @@ function frame(resolve,now,action,multiplier=1){
 }
 const tap=(gesture,age)=>animate({gesture,age},{astra:true});
 const idle={pose:{}};
+
+test('wake opens both lids together from the last visible frame and absorbs only overlapping blinks',()=>{
+  for(const fps of [8,20,50,60])for(const start of [0,.32,.85,1])for(const blink of [0,250,610,995]){
+    const wake=createWake(),resolve=createWinkLids();
+    wake.begin(0,{ParamEyeLOpen:start,ParamEyeROpen:start});
+    assert.equal(wake.remaining(250),800);assert.equal(wake.remaining(1120),0);
+    assert.equal(wake.gaze(150),0);assert.equal(wake.gaze(700),1);
+    let previous=start;
+    for(let i=0;i<=fps*1.3;i++){
+      const now=i*1000/fps,action={pose:{}};
+      wake.apply(action,now);
+      const [l,r]=frame(resolve,now,action,now>=blink&&now<blink+190?0:1);
+      assert.equal(l,r);assert(l>=previous&&l-previous<=3.4/fps);
+      if(!i)assert.equal(l,start);
+      if(now>=700)assert.equal(l,1);
+      previous=l;
+    }
+    assert.deepEqual(frame(resolve,1470,idle,.1),[.1,.1]);
+  }
+});
+test('a new nap or a deliberate gesture can cancel waking',()=>{
+  const wake=createWake();
+  wake.begin(380,{ParamEyeLOpen:0,ParamEyeROpen:0});
+  wake.clear();
+  const action=tap('winkRight',320),before=structuredClone(action);
+  wake.apply(action,600);
+  assert.deepEqual(action,before);
+  assert.equal(wake.gaze(600),1);
+});
 
 test('both manual winks and playful replies keep the opposite lid open through a solver blink',()=>{
   for(const gesture of ['winkLeft','winkRight','tease']){

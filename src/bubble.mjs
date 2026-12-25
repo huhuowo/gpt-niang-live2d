@@ -104,9 +104,9 @@ export function createBubble(send){
   function show(data){
     clearTimeout(hideTimer);
     if(!data){
-      clearTimeout(switchTimer);switchTimer=null;mode=null;send('card',null);
-      if(card.hidden)return;
-      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;},510);
+      clearTimeout(switchTimer);switchTimer=null;mode=null;
+      if(card.hidden){send('card',null);return;}
+      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;send('card',null);},510);
       return;
     }
     const opening=!mode,changing=mode!==data.mode||switchTimer||
