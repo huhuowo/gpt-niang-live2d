@@ -101,6 +101,19 @@ $('scale').addEventListener('input', () => {
 });
 for (const field of fields) field.addEventListener('change', () => request(field));
 $('retry').addEventListener('click', () => request());
+function dismiss(){
+  if(api?.dismiss)api.dismiss();
+  else window.close();
+}
+$('dismiss').addEventListener('click',dismiss);
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!event.defaultPrevented&&!$('resetDialog').open){
+    event.preventDefault();dismiss();
+  }
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)stats();
+});
 $('more').addEventListener('click', async () => {
   try { await api.more(); } catch { showError('更多操作暂时不可用。'); }
 });

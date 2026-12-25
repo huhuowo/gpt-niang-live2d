@@ -9,6 +9,7 @@ import {arrivalGaze,createActing,createPursuit,createSway,createWings,createWake
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
 import {createPeekFace} from './expressions.mjs';
+import {portraitBubble,shiftedGirl} from './position.mjs';
 import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention} from './attention.mjs';
 import {adaptRig,desktopMesh,hiddenUntilPitch} from './legacy.mjs';
@@ -233,7 +234,11 @@ function draw(){
   const checking=state==='idle'&&features.quotaLook&&cardLook?.mode==='quota'&&!gesture&&
     now-starAt>=2100&&now-quotaAt>=0&&now-quotaAt<1950;
   if(profile.actions.astra){
-    if(checking)watchCard(action,geometry,now-quotaAt,cardLook.low);
+    if(checking){
+      const view=shift?{wide:geometry.wide,girl:shiftedGirl(geometry.girl,shift),
+        bubble:portraitBubble(geometry,shift)}:geometry;
+      watchCard(action,view,now-quotaAt,cardLook.low);
+    }
     workPose(action,state,elapsed,stretch);
   }
   pulse*=Math.exp(-dt*9);
@@ -479,13 +484,27 @@ function update(kind,value){
   if(kind==='shot'&&bench)snapshot=value;
 }
 let drag=null;
-stage.addEventListener('pointerdown',e=>{
-  if(!player||e.button!==0)return;
-  stage.setPointerCapture(e.pointerId);
-  const part=features.touch?region(onScreen(player.renderer,profile),e.offsetX/stage.clientWidth,e.offsetY/stage.clientWidth):'cheek';
+const pointerEvents=new AbortController();
+const listen={capture:true,signal:pointerEvents.signal};
+// The HWND is already clipped to the character and bubble. During a CSS
+// transform the visible face may target the document instead of the canvas.
+// Accept both, but never steal a bubble click or click through an overlay.
+window.addEventListener('pointerdown',e=>{
+  if(!player||drag||e.button!==0||!stage.isConnected)return;
+  const target=e.target;
+  if(target!==stage&&(!shift||target!==document.body&&target!==document.documentElement))return;
+  const box=stage.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  if(target!==stage&&(e.clientX<box.left||e.clientX>=box.right||e.clientY<box.top||e.clientY>=box.bottom))return;
+  try{stage.setPointerCapture(e.pointerId);}catch(error){
+    // A fast press can already have ended. The window can still receive up.
+    if(error.name!=='NotFoundError')throw error;
+  }
+  const part=features.touch?region(onScreen(player.renderer,profile),
+    (e.clientX-box.left)/box.width,(e.clientY-box.top)/box.width):'cheek';
   drag={x:e.screenX,y:e.screenY,moved:false,id:e.pointerId,part};
   send('press');
-});
+},listen);
 function moveGrip(e){
   if(!drag||drag.id!==e.pointerId)return;
   const dx=e.screenX-drag.x,dy=e.screenY-drag.y;
@@ -494,7 +513,7 @@ function moveGrip(e){
   drag.moved=true;drag.dx=dx;drag.dy=dy;
   send('drag',{dx,dy});
 }
-stage.addEventListener('pointermove',moveGrip);
+window.addEventListener('pointermove',moveGrip,listen);
 function finish(e){
   if(!drag||drag.id!==e.pointerId)return;
   // A coalesced move can leave the final screen coordinate only on pointerup.
@@ -504,7 +523,7 @@ function finish(e){
   else if(e.type==='pointerup')peek.tap(performance.now());
   send('release',!moved&&e.type==='pointerup'?part:null);
 }
-for(const type of ['pointerup','lostpointercapture','pointercancel'])stage.addEventListener(type,finish);
+for(const type of ['pointerup','lostpointercapture','pointercancel'])window.addEventListener(type,finish,listen);
 async function start(){
   mode=data.mode;budget=budgets[mode];bench=data.bench;
   if(bench&&data.target)data.features.frameLimit=data.target;
@@ -574,6 +593,7 @@ async function start(){
 start().catch(fail);
 return {update,destroy(){
   disposed=true;running=false;
+  pointerEvents.abort();
   clearTimeout(timer);cancelRead();player?.destroy();
 }};
 }

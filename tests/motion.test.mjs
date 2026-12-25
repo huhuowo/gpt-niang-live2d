@@ -378,3 +378,30 @@ test('native hit region exists before hover, tracks the moving canvas and exclud
   assert(contains(b,166,36)&&!contains(b,65,36)&&contains(b,120,113));
   assert.deepEqual(hitShape(null,g,302,null),[]);
 });
+
+test('joining padded runs preserves real gaps, cropped edges and mirrored coverage at fractional DPI',()=>{
+  const spans=[[2,5],[7,9],[12,15],[27,31]];
+  const pixels=(rects,scale)=>{
+    const bitmap=new Uint8Array(640*240);
+    for(const {x,y,width,height} of rects){
+      for(let j=Math.floor(y*scale);j<Math.ceil((y+height)*scale);j++){
+        bitmap.fill(1,j*640+Math.floor(x*scale),j*640+Math.ceil((x+width)*scale));
+      }
+    }
+    return bitmap;
+  };
+  for(const flip of [null,false,true]){
+    const girl=flip===null,cols=girl?104:131;
+    const bounds={x:12.6,y:83.47,width:girl?212.99:157.2,height:girl?206.6:103.2};
+    const shape=runs=>{
+      const alpha=new Uint8Array(cols*(girl?104:86));
+      for(let j=4;j<=8;j++)for(const [a,b] of runs)alpha.fill(1,j*cols+a,j*cols+b);
+      return girl?hitShape(alpha,bounds,95):hitShape(null,null,95,{...bounds,outline:alpha,flip});
+    };
+    const separate=spans.flatMap(span=>shape([span])),joined=shape(spans);
+    assert.equal(separate.length,4);
+    assert.equal(joined.length,2);
+    if(girl)assert(joined.every(r=>r.y+r.height===95));
+    for(const dpi of [1,1.25,1.5,1.75,2])assert.deepEqual(pixels(joined,dpi),pixels(separate,dpi));
+  }
+});

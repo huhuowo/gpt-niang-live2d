@@ -143,7 +143,7 @@ test('right-click opens a single concise panel, without the GPU model or an adva
   assert.doesNotMatch(html,/<details|id="adapter"|id="idleMode"/);
   const controls=Array.from(html.matchAll(/<(?:input|select)\b[^>]*?\bid="(\w+)"/g),m=>m[1]);
   assert.deepEqual(controls.sort(),['followHost','idlePeek','mode','scale','typingAvoid']);
-  for(const id of ['fps','cpu','memory','more','reset'])assert(html.includes('id="'+id+'"'));
+  for(const id of ['fps','cpu','memory','more','reset','dismiss'])assert(html.includes('id="'+id+'"'));
   const src=readFileSync(new URL('../src/main.mjs',import.meta.url),'utf8');
   assert.match(src,/if\(k==='menu'\)panel\.open\(\)/);
 });

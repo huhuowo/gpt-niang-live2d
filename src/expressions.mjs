@@ -96,8 +96,11 @@ export function createPeekFace(random=Math.random){
     if(current&&t>=current.g.end)current=null;
     if(t>=175)from=null;
     if(!current&&!from){last=null;return false;}
+    // Reading replaces the resting smile with a neutral mouth. Crossfade
+    // the visible form so a new base cannot move the lips in a single frame.
+    const mouthBase=action.pose.ParamMouthForm??.25;
     const v={gazeX:action.gazeX??0,gaze:action.gaze??0,ParamAngleZ:0,ParamBrowLY:0,ParamBrowRY:0,
-      ParamMouthForm:0,ParamMouthOpenY:0,ParamMouthPucker:0};
+      ParamMouthForm:mouthBase,ParamMouthOpenY:0,ParamMouthPucker:0};
     if(current){
       const {g,side,gain,accent:a}=current;
       const easeOut=smooth((g.end-t)/(g.end-g.hold));
@@ -110,7 +113,7 @@ export function createPeekFace(random=Math.random){
       v.ParamAngleZ=side*g.roll*turn;
       v.ParamBrowLY=(g.brow+(a?.brow??0)*(side>0?1:.57))*brow;
       v.ParamBrowRY=(g.brow+(a?.brow??0)*(side<0?1:.57))*brow;
-      v.ParamMouthForm=(g.mouth+(a?.form??0))*turn;
+      v.ParamMouthForm=bounded(mouthBase+(g.mouth+(a?.form??0))*turn,-1,1);
       if(a){
         const breath=smooth((t-130)*gain/140)*smooth((535-t)/235)*scale*gain;
         v.ParamMouthOpenY=a.open*breath;
@@ -125,11 +128,14 @@ export function createPeekFace(random=Math.random){
     action.gazeX=v.gazeX;action.gaze=v.gaze;
     const p=action.pose;
     for(const k in v){
-      if(k==='gaze'||k==='gazeX'||!v[k]||(!current&&k in p))continue;
+      if(k==='gaze'||k==='gazeX'||(!current&&k in p))continue;
+      if(k==='ParamMouthForm'){
+        if(v[k]!==mouthBase)p[k]=v[k];
+        continue;
+      }
+      if(!v[k])continue;
       const max=k==='ParamAngleZ'?12:1;
-      // The player rests at a small smile. Preserve it on both boundaries.
-      const rest=k==='ParamMouthForm' ? .25 : 0;
-      p[k]=bounded((p[k]??rest)+v[k],-max,max);
+      p[k]=bounded((p[k]??0)+v[k],-max,max);
     }
     return !!current;
   }

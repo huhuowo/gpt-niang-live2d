@@ -1,5 +1,5 @@
 import {layout,placement,dragPlacement,snapPlacement,clamp} from '../lib/src/core/layout.mjs';
-import {bubbleBox,bubbleTop} from './bubble-layout.mjs';
+import {bubbleBox,bubbleTop,crownInset} from './bubble-layout.mjs';
 const step=value=>clamp(Math.round(value*20)/20,.5,2);
 const fits=['balanced','equal','manual'];
 export function linkedScale(scale,bubbleFit='balanced'){
@@ -113,9 +113,15 @@ export function drag(s,frame,start,dx,dy,wide=false){
 // position belongs to the bottom edge, including after resize and relaunch.
 export function docked(s,frame,wide){
   const extent=208*(wide?1.28:1);
-  const limit=Math.min(frame.right-frame.left,frame.bottom-frame.top)-2;
+  // Reserve a readable card above the standing portrait even on a short
+  // host. Fit both once per layout so opening a card never moves the model.
+  const height=frame.bottom-frame.top;
+  const crown=1-(s.trim??0)/100-crownInset(wide);
+  const reserve=Math.min(172*.5,height*.3);
+  const limit=Math.min(frame.right-frame.left,height,(height-reserve)/crown)-2;
   const scale=Math.min(s.scale,Math.max(1,limit)/extent);
-  return {...s,scale,bottom:-14*scale,docked:true};
+  const bubbleScale=Math.min(s.bubbleScale,(height-extent*scale*crown)/172);
+  return {...s,scale,bubbleScale,bottom:-14*scale,docked:true};
 }
 export function dockDrag(s,frame,wide,center){
   const fit=docked(s,frame,wide),scale=fit.scale;
@@ -154,6 +160,9 @@ export function providePeek({geometry,bounds},frame,s,grab){
     p.drag=delta;
   }
   bounds.height=Math.max(bounds.height,Math.ceil(floor));
+  // Relative clip bounds survive pure host translations without a new layout.
+  p.clip={left:Math.max(0,frame.left-bounds.x),right:Math.min(bounds.width,frame.right-bounds.x),
+    top:Math.max(0,frame.top-bounds.y),bottom:floor};
 }
 export function finishGrip(geo,grab,origin){
   const g=geo.girl,p=geo.peek;
@@ -173,6 +182,15 @@ export function finishGrip(geo,grab,origin){
 }
 export function shiftedGirl(g,{x=0,y=0,z=1}={}){
   return {x:g.x+x+g.width*(1-z)/2,y:g.y+y,width:g.width*z,height:g.height*z};
+}
+// Use the same pose that was applied to the canvas, including the exact
+// frame it returns to standing. Never depend on whether a card was visible.
+export function portraitBubble(geometry,pose){
+  const {peek,bubble,girl,wide}=geometry;
+  if(!peek?.clip||!pose||(!pose.x&&!pose.y&&pose.z===1))return bubble;
+  const clip=peek.clip;
+  return bubbleBox(shiftedGirl(girl,pose),{x:0,y:0,width:clip.right,height:clip.bottom},
+    clip,bubble.flip?'left':'right',bubble.scale,wide);
 }
 
 // UIA supplies physical pixels. Use the host's own scale for both ends of the

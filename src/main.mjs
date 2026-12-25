@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {quoteBook,readLines,layouts} from './quotes.mjs';
 import {createConversation,previewQuota} from './conversation.mjs';
-import {bubbleHit,bubbleBox} from './bubble-layout.mjs';
+import {bubbleHit} from './bubble-layout.mjs';
 import {defaultSize,sizePreference,initialSettings,resized} from './position.mjs';
 import {locationSettings,locate,drag,docked,dockDrag,providePeek,shiftedGirl,finishGrip,inEditorBand} from './position.mjs';
 import {pointAt,opaque,hitShape} from './motion.mjs';
@@ -144,7 +144,7 @@ let keyboardOff=null,previewUntil=0;
 let typingHost=0,offset,lastPresence=-Infinity;
 const edit=createEditProbe();
 function avoidanceHost(){
-  return ready&&draw&&s.typingAvoid&&geo?.peek&&!press&&!previewSettings&&
+  return ready&&draw&&s.typingAvoid&&geo?.peek&&!press?.grab&&!previewSettings&&
     desktop.foregroundIs(activeHandle)?activeHandle:0;
 }
 const avoid=createTypingAvoid((h,reply)=>{
@@ -173,7 +173,7 @@ function keyboardActivity(){
   if(s.idlePeek&&draw&&geo?.peek&&now-lastPresence>250&&desktop.foregroundIs(activeHandle)){
     lastPresence=now;send('presence');
   }
-  if(s.typingAvoid)avoid.activity(now,avoidanceHost());
+  if(s.typingAvoid&&!press)avoid.activity(now,avoidanceHost());
   if(canType(now))typing.activity(now,s);
   else typing.clear();
 }
@@ -195,13 +195,7 @@ function snooze(){
   nap.sleep();excitement.reset();stroke.reset();send('state','sleep');
 }
 let lastQuote=-1,nextQuoteAt=0;
-function anchorCard(){
-  if(!geo||!lastBounds||!frame)return;
-  const girl=offset?shiftedGirl(geo.girl,offset):geo.girl;
-  send('cardPosition',offset?bubbleBox(girl,lastBounds,frame,s.side,s.bubbleScale,geo.wide):geo.bubble);
-}
 function publish(data){
-  if(data&&offset)anchorCard();
   if(data?.mode==='quota')data={...data,revision:scene.revision};
   if(data?.mode==='quote'){
     data={...data,layout:quoteLayouts.get(data.text),revision:scene.revision};
@@ -329,7 +323,7 @@ function position(){
   const value=JSON.stringify(geo);
   if(lastConfig!==value){
     lastConfig=value;
-    if(ready){send('config',geo);if(card&&offset)anchorCard();updateRegion();}
+    if(ready){send('config',geo);updateRegion();}
   }
 }
 function setHidden(value){
@@ -361,7 +355,7 @@ function syncWindow(){
      !nap.asleep&&lastDoze<12&&work==='idle'&&!previewUntil&&scene.collapsed&&!panel.sampling))))send('invite');
   timer=visible?setTimeout(poll,14):null;
 }
-let lastShape='',regionReady=false;
+let lastShape='',regionReady=false,nearPanel=false,preparedAt=-Infinity;
 function updateRegion(){
   if(bench||!alive()||!draw||!geo||!mask||!ready)return;
   const g=offset?shiftedGirl(geo.girl,offset):geo.girl;
@@ -398,6 +392,14 @@ function checkPointer(){
   const solid=(!geo.peek||y<geo.girl.y+geo.peek.room)&&opaque(mask,at.u,at.v);
   if(!regionReady)hit(!!overCard||solid);
   const now=performance.now(),blocked=!!overCard;
+  // Approach primes the panel. Keep it ready for a later right click while
+  // actually hovering over her, not just while typing beside the widget.
+  const near=x>=-70&&x<=box.width+70&&y>=geo.girl.y-60&&y<=box.height+30;
+  if(near&&(!nearPanel||solid&&now-preparedAt>=5000)&&
+     (!s.followHost||desktop.foregroundIs(activeHandle))){
+    panel.prepare();preparedAt=now;
+  }
+  nearPanel=near;
   const cursor=cue(at,geo,solid,blocked,s.followMouse);
   // Moving under a stationary pointer cannot count as a stroke or a shake.
   if(offset?.moving){stroke.reset();excitement.reset();headEntered=false;lastCursor='';return 14;}
@@ -722,7 +724,7 @@ ipcMain.on('event',async(e,k,v)=>{
   if(k==='offset'&&ready&&Number.isFinite(v?.x)&&Number.isFinite(v.y)&&v.z>0&&v.z<=1){
     if(!!v.resting!==!!offset?.resting)nextQuoteAt=0;
     offset=v.x||v.y||v.z!==1||v.moving?v:undefined;
-    if(card)anchorCard();
+    if(card&&v.card)card={...v.card,outline:card.outline};
     updateRegion();
     if(!press)checkPointer();
   }

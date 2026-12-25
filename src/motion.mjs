@@ -113,8 +113,17 @@ export function hitShape(mask,girl,room,card){
         if(!alpha[j*cols+i]){i++;continue;}
         const start=i++;
         while(i<cols&&alpha[j*cols+i])i++;
-        const x=Math.floor(g.x+(flip?cols-i:start)*w-pad);
-        const right=Math.ceil(g.x+(flip?cols-start:i)*w+pad);
+        let end=i;
+        // Join only runs whose padded spans already overlap. Keep the
+        // original end when scanning past a real gap or trailing blanks.
+        while(i<cols){
+          while(i<cols&&!alpha[j*cols+i])i++;
+          if(i===cols||(i-end)*w>=2*pad)break;
+          while(i<cols&&alpha[j*cols+i])i++;
+          end=i;
+        }
+        const x=Math.floor(g.x+(flip?cols-end:start)*w-pad);
+        const right=Math.ceil(g.x+(flip?cols-start:end)*w+pad);
         const key=x*65536+right;
         const last=seen.get(key);
         if(last&&last.y+last.height>=top)last.height=bottom-last.y;

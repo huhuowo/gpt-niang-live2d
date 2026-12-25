@@ -40,10 +40,22 @@ function counters(){
   };
 }
 
-// Use the actual outer window size, including the platform title bar.
+// Electron can round a frameless window's dimensions up again on each
+// setPosition at fractional DPI. Move our own HWND without resizing it.
+const moveNative=koffi.load('user32.dll').func('int __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int w, int h, uint32_t flags)');
+function moveOnly(box,x,y){
+  const h=box.getNativeWindowHandle();
+  const handle=h.length===8?h.readBigUInt64LE():h.readUInt32LE();
+  const p=screen.dipToScreenPoint({x,y});
+  if(!handle||!moveNative(handle,0,p.x,p.y,0,0,0x215))box.setPosition(x,y,false);
+}
 function position(box,area,avoid){
   const {width,height}=box.getBounds(),gap=12;
-  const fit=(v,start,extent,size)=>Math.round(Math.max(start,Math.min(v,start+extent-size)));
+  // Frameless Win32 resize borders and fractional scaling can add a few DIPs.
+  const fit=(v,start,extent,size)=>{
+    const inset=Math.max(0,Math.min(8,(extent-size)/2));
+    return Math.round(Math.max(start+inset,Math.min(v,start+extent-size-inset)));
+  };
   const x=avoid.x+(avoid.width-width)/2,y=avoid.y+(avoid.height-height)/2;
   const choices=[[avoid.x-width-gap,y],[avoid.x+avoid.width+gap,y],
     [x,avoid.y-height-gap],[x,avoid.y+avoid.height+gap]];
@@ -54,11 +66,12 @@ function position(box,area,avoid){
     const cost=overlap(u,width,avoid.x,avoid.width)*overlap(v,height,avoid.y,avoid.height);
     if(!best||cost<best.cost)best={u,v,cost};
   }
-  box.setPosition(best.u,best.v,false);
+  moveOnly(box,best.u,best.v);
 }
 
 export function createPanel({here,read,apply,visible,request,preview,hiddenReason,more,avoid}){
   let panel=null,timer,followup,sample,usage,latest,opening;
+  let requested=false,present,retire;
   const publish=()=>{
     if(!timer||!panel||panel.isDestroyed()||!latest)return;
     panel.webContents.send('panel:stats',{...usage,...latest,reason:hiddenReason?.()});
@@ -73,11 +86,17 @@ export function createPanel({here,read,apply,visible,request,preview,hiddenReaso
   };
   ipcMain.handle('panel:read',e=>{
     check(e);
-    if(opening){resources();publish();}
+    if(opening&&requested){resources();publish();}
     return read();
   });
   ipcMain.on('panel:ready',e=>{
     if(panel&&!panel.isDestroyed()&&e.sender===panel.webContents&&e.senderFrame===e.sender.mainFrame)opening?.();
+  });
+  ipcMain.on('panel:dismiss',e=>{
+    if(!panel||panel.isDestroyed()||e.sender!==panel.webContents||e.senderFrame!==e.sender.mainFrame)return;
+    requested=false;
+    panel.hide();
+    retireLater(panel);
   });
   ipcMain.handle('panel:more',e=>{
     check(e);
@@ -129,32 +148,60 @@ export function createPanel({here,read,apply,visible,request,preview,hiddenReaso
     // Let the initial renderer request leave before binding the native counters.
     setImmediate(()=>{if(timer===current)resources();});
   }
-  function open({inactive=false}={}){
+  function retireLater(box){
+    clearTimeout(retire);
+    retire=setTimeout(()=>{
+      if(panel===box&&!requested&&!box.isDestroyed())box.close();
+    },20000);
+    retire.unref();
+  }
+  function target(){
+    const anchor=avoid?.();
+    const area=(anchor?screen.getDisplayMatching(anchor):screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea;
+    return {anchor,area,width:Math.min(490,area.width-24),height:Math.min(456,area.height-24)};
+  }
+  function arrange(box,{area,anchor,width,height},inactive){
+    const size=box.getBounds();
+    if(size.width>area.width||size.height>area.height)box.setSize(width,height,false);
+    if(anchor)position(box,area,anchor);
+    else if(inactive)moveOnly(box,area.x+area.width-box.getBounds().width-12,area.y+12);
+    else box.center();
+  }
+  function open({inactive=false,prepare=false}={}){
     if(panel){
-      if(opening)return panel;
+      if(prepare){
+        if(!requested)retire?.refresh();
+        return panel;
+      }
+      if(!requested){
+        requested=true;clearTimeout(retire);
+        arrange(panel,target(),inactive);
+        panel.webContents.send('panel:change',read());
+        start();
+      }
+      if(opening){present();return panel;}
       if(panel.isMinimized())panel.restore();
       panel.show();panel.focus();return panel;
     }
-    const anchor=avoid?.();
-    const area=(anchor?screen.getDisplayMatching(anchor):screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea;
-    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width:Math.min(398,area.width-24),height:Math.min(362,area.height-52),
-      x:area.x+12,y:area.y+12,
-      useContentSize:true,autoHideMenuBar:true,resizable:false,show:false,backgroundColor:'#100e17',
+    requested=!prepare;
+    const destination=target(),{area,width,height}=destination;
+    panel=new BrowserWindow({title:'龙娘 · 挂件设置',width,height,
+      minWidth:Math.min(width,350),minHeight:Math.min(height,318),x:area.x+12,y:area.y+8,
+      frame:false,skipTaskbar:true,maximizable:false,fullscreenable:false,
+      useContentSize:true,autoHideMenuBar:true,resizable:true,show:false,backgroundColor:'#181522',
       webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'panel-preload.cjs')}});
     panel.removeMenu();
     panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     panel.webContents.on('will-navigate',e=>e.preventDefault());
-    panel.on('closed',()=>{stop();opening=null;panel=null;});
+    panel.on('closed',()=>{clearTimeout(retire);stop();opening=present=null;panel=null;requested=false;});
     panel.on('minimize',stop);panel.on('hide',stop);
     panel.on('restore',start);panel.on('show',start);
     const box=panel;
-    if(anchor)position(box,area,anchor);
-    else if(inactive)box.setPosition(area.x+area.width-box.getBounds().width-12,area.y+12);
-    else box.center();
+    arrange(box,destination,inactive);
     if(inactive)box.setIgnoreMouseEvents(true);
     let painted=false,loaded=false;
-    const present=()=>{
-      if(!painted||!loaded||panel!==box||box.isDestroyed()||!opening)return;
+    present=()=>{
+      if(!requested||!painted||!loaded||panel!==box||box.isDestroyed()||!opening)return;
       opening=null;
       publish();
       const show=()=>inactive?box.showInactive():box.show();
@@ -162,7 +209,7 @@ export function createPanel({here,read,apply,visible,request,preview,hiddenReaso
       // SW_HIDE in STARTUPINFO can consume the first native ShowWindow.
       // Do not reopen a window the user has closed or minimized.
       if(!box.isVisible())setImmediate(()=>{
-        if(panel===box&&!box.isDestroyed()&&!box.isMinimized()&&!box.isVisible())show();
+        if(panel===box&&requested&&!box.isDestroyed()&&!box.isMinimized()&&!box.isVisible())show();
       });
     };
     opening=()=>{loaded=true;present();};
@@ -175,10 +222,11 @@ export function createPanel({here,read,apply,visible,request,preview,hiddenReaso
     // Establish counter baselines while the hidden window loads. Never wait
     // for a second FPS sample or resize after the panel first appears.
     box.loadFile(join(here,'panel.html')).catch(()=>{if(!box.isDestroyed())box.close();});
-    start();
+    if(prepare)retireLater(box);
+    else start();
     return panel;
   }
-  return {open,close:()=>panel?.close(),
+  return {open,prepare:()=>open({prepare:true}),close:()=>panel?.close(),
     change(){if(panel&&!panel.isDestroyed())panel.webContents.send('panel:change',read());},
     frames,reset,
     get sampling(){return !!timer&&!opening;}

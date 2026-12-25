@@ -299,3 +299,65 @@ test('a timeout does not retract an active yield; a new window cancels the pendi
   v.activity(3980,8);reply(false);
   assert.deepEqual(changes,[true,false,true,false]);
 });
+
+import {createPeekFace} from '../src/expressions.mjs';
+
+test('typing can interrupt a peek or be interrupted without snapping the mouth',()=>{
+  for(const kind of ['up','down','read']){
+    const face=createPeekFace(()=>0),look=createTypingLook(),f={expressionChance:100};
+    function sample(now){
+      const a={pose:{},gazeX:0,gaze:0};
+      look.apply(a,now,true);
+      face.apply(a,now,f);
+      return a.pose.ParamMouthForm??.25;
+    }
+    if(kind==='read')look.event('peek',0,1);
+    face.cue(kind,0,f);
+    let previous=sample(300);
+    if(kind==='read'){
+      look.event('cancel',310);
+      face.cancel(310);
+    }else{
+      look.event('peek',310,1);
+      face.cue('read',310,f);
+    }
+    assert.equal(sample(310),previous,kind);
+    for(let t=326;t<=582;t+=16){
+      const form=sample(t);
+      assert(Math.abs(form-previous)<.065,kind);
+      previous=form;
+    }
+    assert.equal(previous,kind==='read' ? .25 : 0,kind);
+  }
+});
+
+test('reading fades into and out of the underlying mouth pose after a long pause',()=>{
+  for(const base of [undefined,0,-.4]){
+    const look=createTypingLook(),face=createPeekFace(()=>0),f={expressionChance:0};
+    function sample(now){
+      const a={pose:base===undefined?{}:{ParamMouthForm:base},gaze:0,gazeX:0};
+      look.apply(a,now,true);
+      face.apply(a,now,f);
+      return a.pose.ParamMouthForm??.25;
+    }
+    face.cue('down',0,f);
+    sample(400);
+    const rest=sample(1199);
+    assert.equal(rest,base??.25);
+    look.event('peek',1200,1);
+    face.cue('read',1200,f);
+    assert.equal(sample(1200),rest);
+    assert.equal(sample(1330),rest*.5);
+    assert.equal(sample(1460),0);
+    assert.equal(sample(3000),0);
+    look.event('return',3100,1);
+    face.cue('back',3100,f);
+    assert(sample(3700)>.25);
+    assert(Math.abs(sample(4699)-rest)<.00001);
+    assert.equal(sample(4700),rest);
+    look.event('peek',5000,1);
+    assert.equal(sample(5450),0);
+    look.event('cancel',5451);
+    assert.equal(sample(5451),rest);
+  }
+});

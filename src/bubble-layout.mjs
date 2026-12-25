@@ -1,8 +1,11 @@
 const clamp=(value,lo,hi)=>Math.min(hi,Math.max(lo,value));
 // The wide portrait has clear space outside the horns. Keep the higher
 // placement for close-ups where the hair can reach the canvas edge.
+export function crownInset(wide){
+  return wide?.105:.045;
+}
 export function bubbleTop(g,scale,wide){
-  return g.y+g.width*(wide?.105:.045)-172*scale;
+  return g.y+g.width*crownInset(wide)-172*scale;
 }
 // Fit the upstream outline, excluding its unused transparent margin. At the
 // top edge the bubble moves down rather than losing the header or refresh button.

@@ -118,7 +118,10 @@ export function createTypingLook(){
     const reading=(1-ease(t/360))*(1-.44*ease((age-1050)/1050));
     action.gazeX+=(side*.67*reading-action.gazeX)*weight;
     action.gaze+=(.15+(fromBelow?.52:-.71)*reading-action.gaze)*weight;
-    action.pose.ParamMouthForm=.31*pulse(t-140,265,750,1320);
+    // The glance can outlast the peek animation. Ease from and back to
+    // the live mouth pose, including the model's resting smile.
+    const mouth=action.pose.ParamMouthForm??.25;
+    action.pose.ParamMouthForm=mouth*(1-weight)+.31*pulse(t-140,265,750,1320)*weight;
     return true;
   }
   return {event,apply};

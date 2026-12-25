@@ -1,11 +1,21 @@
 import {createClicks} from './clicks.mjs';
 import {createBubble} from './bubble.mjs';
 import {mountPlayer} from './render.mjs';
+import {portraitBubble} from './position.mjs';
 
 // Long-lived widget. A texture/model change swaps only the WebGL canvas.
 const {receive,send,load}=window.pet;
 const bubble=createBubble(send);
 let player,clicks,stage=document.getElementById('pet');
+let geometry,pose;
+function fromPlayer(kind,value){
+  if(kind!=='offset')return send(kind,value);
+  pose=value;
+  // Move both layers before paint. The outline is constant; only the current
+  // rectangle needs to accompany the portrait's native hit-test update.
+  const card=bubble.place(portraitBubble(geometry,pose),false);
+  send(kind,card?{...value,card}:value);
+}
 const fail=e=>send('fault',String(e?.stack||e?.message||e).slice(0,720));
 addEventListener('error',e=>fail(e.error||e.message));
 addEventListener('unhandledrejection',e=>fail(e.reason));
@@ -28,13 +38,16 @@ async function mount(){
     stage.replaceWith(next);stage=next;
   }
   if(!clicks)installClicks(files);
-  bubble.place(data.geometry.bubble);
-  player=mountPlayer(stage,send,{...data,hasClicks:!!(files.press&&files.release)});
+  geometry=data.geometry;pose=null;
+  bubble.place(geometry.bubble);
+  player=mountPlayer(stage,fromPlayer,{...data,hasClicks:!!(files.press&&files.release)});
 }
 receive((kind,value)=>{
   if(kind==='reload'){mount().catch(fail);return;}
-  if(kind==='config')bubble.place(value.bubble);
-  if(kind==='cardPosition'){bubble.place(value);return;}
+  if(kind==='config'){
+    geometry=value;
+    bubble.place(portraitBubble(geometry,pose));
+  }
   if(kind==='soundPack'){installClicks(value);return;}
   if(kind==='sounds'){clicks?.enable(value);return;}
   if(kind==='bubble'){

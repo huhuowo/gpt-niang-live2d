@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {bubbleHit} from '../src/bubble-layout.mjs';
-import {defaultSize,defaultBubbleSize,drag,initialSettings,linkedScale,locate,locationSettings,resized,sizePreference} from '../src/position.mjs';
+import {defaultSize,defaultBubbleSize,docked,drag,initialSettings,linkedScale,locate,locationSettings,portraitBubble,providePeek,resized,shiftedGirl,sizePreference} from '../src/position.mjs';
 import {quoteBook} from '../src/quotes.mjs';
 import {expression,moods} from '../src/expressions.mjs';
 
@@ -122,6 +122,52 @@ test('independent bubble previews and side changes preserve the character under 
       assert.notEqual(moved.side,side);
       assert(Math.abs(q.x-p.x-dx)<=1.1&&Math.abs(q.y-p.y-dy)<=1.1);
     }
+  }
+});
+test('the card follows every crop and returns to its standing anchor even while hidden',()=>{
+  const frame={left:-1700,right:-135,top:-250,bottom:835};
+  for(const side of ['left','right'])for(const wide of [true,false])for(const scale of [.5,.8,1.2,2]){
+    const s=docked({...initialSettings({side,anchor:side,scale}),trim:3},frame,wide);
+    const layout=locate(s,frame,wide),geo=layout.geometry;
+    geo.wide=wide;
+    providePeek(layout,frame,s);
+    const {bubble,peek:{clip},girl}=geo;
+    for(const progress of [0,.4,1,.85,.2,0,1,0]){
+      const pose={x:(side==='left'?1:-1)*10*progress,y:girl.height*.64*progress,z:1-.14*progress};
+      const at=shiftedGirl(girl,pose),b=portraitBubble(geo,pose);
+      assert(!b.below);
+      assert(b.x>=clip.left-1e-6&&b.x+262*b.scale<=clip.right+1e-6);
+      assert(b.y>=clip.top&&b.y+172*b.scale<=clip.bottom+1e-6);
+      assert(Math.abs(b.y+172*b.scale-at.y-(wide?.105:.045)*at.width)<1e-6);
+      if(!progress)assert.equal(b,bubble);
+      else assert(b.y>bubble.y);
+    }
+    assert.equal(portraitBubble(geo),bubble);
+  }
+});
+test('a short host fits a large quota above the face without changing the saved sizes',()=>{
+  for(const side of ['left','right'])for(const wide of [true,false])for(const trim of [0,3,46])
+  for(const [width,height,scale,bubbleFit] of [[1000,400,.8,'manual'],[520,340,2,'balanced'],[290,210,2,'equal']]){
+    const frame={left:-width,top:80,right:0,bottom:80+height};
+    const saved={...initialSettings({side,anchor:side,scale,bubbleFit,bubbleScale:2}),trim};
+    const fit=docked(saved,frame,wide);
+    const v=locate(fit,frame,wide),geo=v.geometry;
+    geo.wide=wide;providePeek(v,frame,saved);
+    const g=geo.girl;
+    assert(Math.abs(v.bounds.y+g.y+g.height-frame.bottom)<1e-6);
+    assert(geo.bubble.scale>=Math.min(.5,height*.3/172)-1e-6);
+    for(let i=0;i<=20;i++){
+      const pose={x:0,y:i*g.height*.032,z:1-i*.014};
+      const b=portraitBubble(geo,pose),at=shiftedGirl(g,pose);
+      assert(!b.below);
+      assert(b.y>=geo.peek.clip.top-1e-6);
+      assert(b.y+172*b.scale<=at.y+at.width*.106);
+      assert(Math.abs(b.scale-geo.bubble.scale)<1e-6);
+    }
+    const full=docked(saved,{left:0,top:0,right:1500,bottom:1000},wide);
+    assert.equal(full.scale,scale);
+    assert.equal(full.bubbleScale,saved.bubbleScale);
+    if(bubbleFit==='manual')assert.equal(full.bubbleScale,2);
   }
 });
 test('transparent bubble corners pass through and outline follows mirroring',()=>{

@@ -19,12 +19,13 @@ export function createBubble(send){
     el.animate([frame(from),frame(to)],{delay,duration,fill:'both',easing:'cubic-bezier(.25,.1,.25,1)'});
   }
   function transition(open){
+    const quick=open&&mode==='quota';
     for(const [id,delay,closeDelay] of [['near',0,300],['far',130,200],['cloud',260,100]]){
-      animate(get(id),+!open,+open,open?delay:closeDelay,open?200:180,true);
+      animate(get(id),+!open,+open,open?(quick?delay/5:delay):closeDelay,quick?120:open?200:180,true);
     }
-    animate(scene,+!open,+open,open?360:0,160);
+    animate(scene,+!open,+open,open?(quick?80:360):0,quick?110:160);
   }
-  function place(geometry){
+  function place(geometry,notify=true){
     box=geometry;
     if(card.hidden||!box)return;
     const {x,y,scale,flip,below}=box;
@@ -36,7 +37,9 @@ export function createBubble(send){
       Object.assign(el.style,{left:(d.cx-d.rx-x)/scale+'px',top:(d.cy-d.ry-y)/scale+'px',
         width:(2*d.rx/scale)+'px',height:(2*d.ry/scale)+'px',borderWidth:stroke+'px'});
     }
-    if(mode)send('card',{x,y,width:262*scale,height:172*scale,flip,outline,dots:box.dots});
+    const rect={x,y,width:262*scale,height:172*scale,flip,dots:box.dots};
+    if(notify)send('card',{...rect,outline});
+    return rect;
   }
   // The outline is narrower on the first and last lines. Measure actual line
   // boxes only when changing dialogue, leaving room for the purple stroke.
@@ -119,7 +122,7 @@ export function createBubble(send){
       animate(scene,1,0,0,120);
       switchTimer=setTimeout(()=>{switchTimer=null;paint(data);animate(scene,0,1,0,160);},120);
     }else paint(data);
-    return opening?360:changing?120:0;
+    return opening?(mode==='quota'?80:360):changing?120:0;
   }
   card.onclick=e=>send(e.target.closest('#refresh')?'refresh':'next');
   return {place,show};
