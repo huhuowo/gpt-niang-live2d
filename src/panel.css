@@ -37,13 +37,23 @@ strong { font-weight: 600; color: white; font-size: 23px; line-height: 1; letter
 .tail-stat { margin-top: 5px; font-size: 12px; color: #d7cee6 }
 .tail-stat strong { font-size: 15px; letter-spacing: 0 }
 .tail-stat span { color: var(--muted) }
-#frameLimit { width: 100px }
+#reset { margin-left: auto; padding: 3px 8px; border-color: transparent; background: none; color: var(--lavender); font-size: 12px }
+#reset:hover,summary:hover { background: #ffffff0b }
+details { border-top: 1px solid var(--line) }
+details[open] summary { border-bottom: 1px solid var(--line) }
+summary { padding: 8px 13px; cursor: pointer; color: var(--lavender) }
+summary:focus-visible { outline-offset: -3px }
+dialog { width: min(370px,90vw); color: inherit; background: #241e32; border: 1px solid #55466e; border-radius: 14px; padding: 20px }
+dialog::backdrop { background: #090610ae }
+dialog p { color: #d9d0ed; line-height: 1.7 }
+.actions { display: flex; gap: 10px; justify-content: end }
+#confirmReset { color: #21192f; background: var(--lavender) }
 fieldset header { margin: 9px 2px 4px; color: #e4daff }
 svg { width: 16px; height: 16px; fill: none; stroke: var(--lavender); stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
-#progress { margin-left: auto; color: var(--mint) }
+#progress { color: var(--mint) }
 .box { background: #1d1928; border: 1px solid #352e44; border-radius: 12px; overflow: hidden }
 label { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 3px 13px }
-section:first-child label { min-height: 31px }
+section:first-child label { min-height: 38px }
 label + label { border-top: 1px solid var(--line) }
 label > span { font-size: 13px; font-weight: 500; flex: none; min-width: 80px }
 label:has([role=switch]:enabled),button,select,input { cursor: pointer }

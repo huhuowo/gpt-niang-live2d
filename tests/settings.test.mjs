@@ -1,12 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {features,panelState,validOption,createRate,createFrameMeter} from '../src/settings.mjs';
+import {features,panelState,validOption,createRate,createFrameMeter,idleFlags,idleMode,startupMode,restoredSettings} from '../src/settings.mjs';
 import {pacing} from '../src/pacing.mjs';
 import {createAttention} from '../src/attention.mjs';
 import {trimmedView} from '../src/character.mjs';
 import {locate,locationSettings} from '../src/position.mjs';
 
+test('first launch defaults to full, saves user choice, and respects explicit launch flags',()=>{
+  for(const saved of [undefined,null,'unknown','full'])assert.equal(startupMode(saved),'full');
+  assert.equal(startupMode('lite'),'lite');
+  assert.equal(startupMode('full',['--lite']),'lite');
+  assert.equal(startupMode('lite',['--full']),'full');
+  assert.equal(startupMode(undefined,[],true),'lite');
+  assert.equal(startupMode(undefined,['--full'],true),'full');
+});
+test('one idle setting represents all existing power choices without ambiguous switches',()=>{
+  assert.equal(idleMode({}),'adaptive');
+  assert.equal(idleMode({adaptive:false,saver:true}),'saver');
+  assert.equal(idleMode({adaptive:false}),'constant');
+  for(const value of ['adaptive','saver','constant'])assert.equal(idleMode(idleFlags(value)),value);
+  for(const value of [true,'on',undefined,''])assert.throws(()=>idleFlags(value));
+});
+test('restore defaults keeps the model, anchor, position and startup preference',()=>{
+  const saved={...locationSettings({scale:1.2,side:'right',anchor:'right',right:38,bottom:10}),
+    model:'local pack',mode:'lite',autoStart:false,followHost:false,followMouse:false,
+    autoQuoteEnabled:true,bubbleFit:'manual',frameLimit:50,stars:false,zoom:2.25,saver:true,soundOn:false};
+  const restored=restoredSettings(saved);
+  for(const name of ['model','side','anchor','right','autoStart'])assert.equal(restored[name],saved[name]);
+  assert.equal(restored.scale,.85);assert.equal(restored.bubbleScale,.65);
+  assert.equal(restored.mode,'full');assert.equal(restored.frameLimit,60);
+  assert.equal(restored.zoom,undefined);assert.equal(restored.autoQuoteEnabled,false);
+  assert(restored.stars&&restored.soundOn&&restored.followHost&&restored.followMouse);
+  assert.equal(idleMode(restored),'adaptive');
+  assert.deepEqual(restoredSettings(restored),restored);
+  assert(validOption('resetDefaults',true)&&!validOption('resetDefaults','true'));
+  assert.equal(saved.mode,'lite');
+});
 test('panel data contains only typed options, never model or account data',()=>{
   const options={...features({rub:false,followMouse:false}),model:'private',sensitive:42,mode:'lite',scale:1.2,followHost:true};
   const state=panelState(options,{astra:true,music:false,loading:false});
@@ -63,7 +93,8 @@ test('the panel sends numeric zoom commands and preserves disabled preferences',
     read:async()=>read(),onStats(){},onChange(fn){notify=fn;},
     async set(key,value){
       calls.push([key,value]);
-      prefs[key]=key==='zoom'&&value===0?undefined:value;
+      if(key==='idleMode')Object.assign(prefs,idleFlags(value));
+      else prefs[key]=key==='zoom'&&value===0?undefined:value;
       return read();
     },
   }};
@@ -79,14 +110,15 @@ test('the panel sends numeric zoom commands and preserves disabled preferences',
     assert.equal(nodes.wingMotion.disabled,value!==0);
     assert.equal(nodes.wingMotion.checked,true);
   }
-  nodes.saver.checked=true;
-  await nodes.saver.change();
-  assert.deepEqual(calls.pop(),['saver',true]);
-  assert(nodes.adaptive.disabled&&nodes.adaptive.checked);
-  nodes.adaptive.checked=false;
-  await nodes.adaptive.change();
-  assert.equal(calls.length,0);
-  assert(nodes.adaptive.checked);
+  assert(!nodes.saver&&!nodes.adaptive);
+  assert.equal(nodes.idleMode.value,'adaptive');
+  for(const next of ['constant','saver','adaptive']){
+    nodes.idleMode.value=next;
+    await nodes.idleMode.change();
+    assert.deepEqual(calls.pop(),['idleMode',next]);
+    assert.equal(nodes.idleMode.value,next);
+  }
+  assert.equal(nodes.idleHint.textContent,'30 → 20 FPS');
   notify(read(false));
   assert.equal(nodes.zoom.value,'1');
   for(const id of ['zoomWide','wingMotion','companion','quotaLook','naps','reactions','glances','followStrength','lens','trim']){

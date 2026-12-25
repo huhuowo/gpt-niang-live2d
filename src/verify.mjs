@@ -218,14 +218,38 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     await snap('reopen');
     assert.equal(log.shots.reopen.width,log.shots.center.width);
     assert(opaque(mask(),.5,.31)&&!opaque(mask(),.01,.01));
-    for(const k of ['followMouse','glances','rub','touch','stars','adaptive','companion','quotaLook','wingMotion','naps','signals','followHost','reactions']){
+    assert.equal(await ui("document.getElementById('extra').open"),false);
+    await ui("document.querySelector('#extra summary').click()");
+    assert.equal(await ui("document.getElementById('extra').open"),true);
+    for(const k of ['followMouse','glances','rub','touch','stars','companion','quotaLook','wingMotion','naps','signals','followHost','reactions']){
       await toggle(k);await toggle(k);
     }
-    await toggle('saver');await sleep(1250);await phase('saver',1450);
+    const chooseIdle=async value=>{
+      await ui("(()=>{const el=document.getElementById('idleMode');el.value="+JSON.stringify(value)+";el.dispatchEvent(new Event('change'));})()");
+      let now=await read();
+      for(let i=0;i<24&&now.idleMode!==value;i++){await sleep(35);now=await read();}
+      assert.equal(now.idleMode,value);
+      assert.equal(now.saver,value==='saver');
+      assert.equal(now.adaptive,value!=='constant');
+    };
+    await chooseIdle('constant');
+    await chooseIdle('saver');await sleep(1250);await phase('saver',1450);
     log.panel.saverHz=log.phases.at(-1).hz;
     assert(log.panel.saverHz>=2&&log.panel.saverHz<13);
-    await toggle('saver');
+    await chooseIdle('adaptive');
     assert.deepEqual(await read(),before);
+    await toggle('stars');
+    await ui("window.settings.set('frameLimit',50)");
+    await ui("document.getElementById('reset').click()");
+    assert(await ui("document.getElementById('resetDialog').open"));
+    await ui("document.getElementById('cancelReset').click()");
+    assert.equal((await read()).frameLimit,50);
+    await ui("document.getElementById('reset').click();document.getElementById('confirmReset').click()");
+    await sleep(180);
+    const restored=await read();
+    assert.equal(restored.frameLimit,60);assert.equal(restored.stars,true);
+    assert.equal(restored.mode,'full');
+    log.panel.restore=true;
     panel.close();await sleep(180);assert(!panel.sampling);
     log.panel.stopped=true;
   }
@@ -345,6 +369,14 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     assert.equal(log.afterSwitch.probe,probe,'mode switch recreated the bubble DOM');
     checkQuota(log.afterSwitch);
     assert(!scene.collapsed&&scene.mode==='quota');
+    if(target==='lite'){
+      log.reloaded=null;
+      await set('resetDefaults',true);
+      await waitFor(()=>log.reloaded);
+      assert.equal((await read()).mode,'full');
+      assert.equal((await bubble()).probe,probe);
+      log.panel.restoreFromLite=true;
+    }
     panel.close();
     await waitFor(()=>!panel.sampling);
     log.panel.stopped=true;

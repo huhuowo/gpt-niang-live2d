@@ -21,7 +21,7 @@ import {watchSignals} from './signals.mjs';
 import {readQuota,stopQuota} from './usage.mjs';
 import {harness} from './verify.mjs';
 import {startupControl,hostLifetime,userStartup} from './startup.mjs';
-import {features,panelState,wingRoom} from './settings.mjs';
+import {features,panelState,wingRoom,startupMode,idleFlags,restoredSettings} from './settings.mjs';
 import {widgetMenu} from './menu.mjs';
 import {createPanel} from './panel-host.mjs';
 
@@ -66,7 +66,7 @@ function clickPayload(){
   return {...clickPair,volume:s.soundVolume,enabled:s.soundOn,muted:bench};
 }
 let s={...initialSettings(current,bench?locationSettings:old),sizeVersion:4,autoStart:current.autoStart!==false,
-  mode:process.argv.includes('--full')||(!bench&&current.mode==='full'&&!process.argv.includes('--lite'))?'full':'lite',
+  mode:startupMode(current.mode,process.argv,bench),
   model:typeof current.model==='string'&&/^[a-z]:[\\/]/i.test(current.model)?current.model:
     typeof localModel==='string'&&/^[a-z]:[\\/]/i.test(localModel)?localModel:'',
   ...features(current),bubbleVersion:2,preferDiscrete:current.preferDiscrete!==false,
@@ -380,8 +380,29 @@ function listen(){
   if(s.signals&&!bench)off=watchSignals(signal);
   else if(!s.signals)signal('idle');
 }
+async function restoreDefaults(){
+  if(loading||changingStartup||!ready)throw Error('busy');
+  const next=restoredSettings(s);
+  if(bench)next.followHost=false;
+  const wasListening=s.signals;
+  // Validate and load the selected model before replacing settings on a mode change.
+  if(next.mode!==s.mode){
+    await reload(next);
+    if(s.mode!==next.mode)throw Error('model unavailable');
+  }else s=next;
+  press=null;previewUntil=0;lastCursor='';nextQuoteAt=0;starsUntil=0;
+  excitement.reset();stroke.reset();music=false;desktop.setMusicEnabled(false);
+  scene.settings.bubbleTapAdvance=false;
+  send('beatOff');send('soundPack',clickPayload());
+  if(!wasListening)listen();
+  if(!loading){
+    configureNap();frame=getFrame();position();syncWindow();
+    send('features',features(s));send('state',work);persist();
+  }
+}
 async function applySetting(key,value){
   if(previewSettings&&!['lens','trim','scale','bubbleScale'].includes(key))endPreview();
+  if(key==='resetDefaults'&&value===true)return restoreDefaults();
   if(key==='autoStart')return startupSetting(value);
   if(key==='preferDiscrete'){change({preferDiscrete:value===true});return;}
   if(key==='mode'){
@@ -423,7 +444,8 @@ async function applySetting(key,value){
     }
     return;
   }
-  s[key]=value;
+  if(key==='idleMode')Object.assign(s,idleFlags(value));
+  else s[key]=value;
   if(key==='stars'){excitement.reset();starsUntil=0;}
   if(key==='rub')stroke.reset();
   if(key==='signals')listen();

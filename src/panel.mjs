@@ -60,16 +60,16 @@ function paint() {
     for (const id of ['companion', 'quotaLook', 'reactions', 'glances', 'naps']) $(id).disabled = !state.astra;
     $('followStrength').disabled = !state.astra || !state.followMouse;
     cameraHints();
-    $('adaptive').disabled = state.saver;
-    $('adaptiveHint').textContent = state.saver ? '深度节能优先，关闭后恢复设置' : '空闲 30 → 20 FPS，互动时恢复';
-    $('saverHint').textContent = '空闲降至 ' + budgets[state.mode].saver + ' FPS，优先于自适应';
+    $('idleHint').textContent = state.idleMode === 'saver' ? budgets[state.mode].saver + ' FPS'
+      : state.idleMode === 'constant' ? state.frameLimit + ' FPS' : '30 → 20 FPS';
+    $('modeHint').textContent = state.mode === 'lite' ? '节省显存' : '原始贴图';
   }
   busy();
 }
 
 function accept(next) {
   if (!next || !['lite', 'full'].includes(next.mode) || !Number.isFinite(next.scale) ||
-      !validOption('zoom', next.zoom) ||
+      !validOption('zoom', next.zoom) || !validOption('idleMode', next.idleMode) ||
       !Number.isInteger(next.trim) || next.trim < 0 || next.trim > 50 ||
       fields.some(f => f.type === 'checkbox' && typeof next[f.id] !== 'boolean')) {
     throw new Error('Invalid settings response');
@@ -86,7 +86,7 @@ function showError(message) {
   paint();
 }
 
-async function request(field = null) {
+async function request(field = null, reset = false) {
   if (pending || (field && (!state || state.loading || field.disabled))) return paint();
   const value = field?.type === 'range' ? field.valueAsNumber
     : field?.type === 'checkbox' ? field.checked : ['frameLimit', 'zoom'].includes(field?.id) ? Number(field.value) : field?.value;
@@ -96,7 +96,8 @@ async function request(field = null) {
   busy();
   const version = revision;
   try {
-    let reply = field ? await api.set(field.id, value) : await api.read();
+    let reply = reset ? await api.set('resetDefaults', true)
+      : field ? await api.set(field.id, value) : await api.read();
     if (revision === version) {
       accept(reply);
     } else if (field && (state[field.id] !== reply?.[field.id] || state.loading !== reply?.loading)) {
@@ -106,7 +107,7 @@ async function request(field = null) {
       if (revision === seen) accept(reply);
     }
   } catch {
-    if (field || revision === version) showError(field ? '设置未能应用，请重试。' : '暂时无法读取设置。');
+    if (field || reset || revision === version) showError(field || reset ? '设置未能应用，请重试。' : '暂时无法读取设置。');
   } finally {
     pending = false;
     paint();
@@ -132,6 +133,12 @@ for (const field of fields) {
   field.addEventListener('change', () => request(field));
 }
 $('retry').addEventListener('click', () => request());
+$('reset').addEventListener('click', () => $('resetDialog').showModal());
+$('cancelReset').addEventListener('click', () => $('resetDialog').close());
+$('confirmReset').addEventListener('click', async () => {
+  $('resetDialog').close();
+  await request(null,true);
+});
 if (api) {
   api.onStats(stats);
   api.onChange(next => {

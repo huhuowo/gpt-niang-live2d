@@ -6,7 +6,7 @@ function fixture({ s, ...overrides } = {}) {
   const calls = [];
   const menu = widgetMenu({
     s: Object.freeze({ scale: .85, bubbleScale: .65, bubbleFit: 'balanced', frameLimit: 60, followHost: true,
-      mode: 'lite', soundOn: true, autoQuoteIntervalSeconds: 60, followMouse: true, ...s }),
+      mode: 'full', soundOn: true, autoQuoteIntervalSeconds: 60, followMouse: true, ...s }),
     who: '演示角色', credit: '测试署名', manualHide: false,
     scene: { collapsed: true, mode: 'quota' }, view: { wide: false, zoom: 2.25 },
     isAstra: true, music: false, clicksAvailable: true, legacyAvailable: true,
@@ -66,18 +66,31 @@ test('bubble fitting selects exactly one of recommended, equal or manual', () =>
   }
 });
 
-test('quality and numeric frame limits form separate native radio groups', () => {
-  for (const frameLimit of [50, 60]) {
-    const { find, calls } = fixture({ s: { frameLimit, mode: 'full' } });
-    const { submenu } = find('外观设置', '画质与帧率');
+test('settings and quality are adjacent in the first group with no duplicate shortcuts', () => {
+  const { menu, find } = fixture({ s: { mode: undefined, frameLimit: undefined } });
+  const shortcuts = ['设置与实时占用…', '画质与帧率'];
+  const first = menu.slice(0, menu.findIndex(item => item.type === 'separator'));
+  assert.deepEqual(first.slice(-2).map(item => item.label), shortcuts);
+  assert.deepEqual(menu.filter(item => shortcuts.includes(item.label)).map(item => item.label), shortcuts);
+  assert.ok(!find('外观设置').submenu.some(item => shortcuts.includes(item.label)));
+  const { submenu } = find('画质与帧率');
+  assert.deepEqual(submenu.filter(item => item.type === 'radio' && item.checked).map(item => item.label),
+    ['完整版（默认）', '60 FPS', '空闲降帧（默认）']);
+});
+
+test('quality, numeric frame limits and idle behavior form separate native radio groups', () => {
+  for (const mode of ['full', 'lite']) for (const frameLimit of [50, 60]) {
+    const { find, calls } = fixture({ s: { frameLimit, mode } });
+    const { submenu } = find('画质与帧率');
     assert.deepEqual(submenu.map(item => item.type),
-      ['radio', 'radio', 'separator', 'radio', 'radio', 'separator', 'checkbox', 'checkbox', 'checkbox']);
-    assert.deepEqual(submenu.filter(item => item.type === 'radio').map(item => item.checked),
-      [false, true, frameLimit === 50, frameLimit === 60]);
-    assert.equal(submenu[8].checked,true);
+      ['radio', 'radio', 'separator', 'radio', 'radio', 'separator', 'radio', 'radio', 'radio', 'separator', 'checkbox']);
+    assert.deepEqual(submenu.slice(0, 2).map(item => item.label), ['完整版（默认）', '轻量版']);
+    assert.deepEqual(submenu.slice(0, 2).map(item => item.checked), [mode === 'full', mode === 'lite']);
+    assert.deepEqual(submenu.slice(3, 5).map(item => item.checked), [frameLimit === 60, frameLimit === 50]);
+    assert.equal(submenu.at(-1).checked, true);
     submenu[3].click();
     submenu[4].click();
-    assert.deepEqual(calls, [50, 60].map(value => ['set', { key: 'frameLimit', value }]));
+    assert.deepEqual(calls, [60, 50].map(value => ['set', { key: 'frameLimit', value }]));
   }
 });
 
@@ -110,29 +123,30 @@ test('one framing group includes the selectable default even with a custom lens'
   }
 });
 
-test('wing motion and its preview follow framing without changing it', () => {
+test('one preview menu respects framing and interaction choices without duplicating switches', () => {
   for (const wide of [true, false]) for (const wingMotion of [true, false]) {
-    const { find, calls } = fixture({ s: { wingMotion }, view: { wide, zoom: 2.25 } });
-    const toggle = find('Live2D 互动', '翅膀动作');
-    assert.equal(toggle.enabled, wide);
-    assert.equal(toggle.checked, wingMotion);
-    assert.equal(find('Live2D 互动', '动作预览').submenu.some(x => x.label === '展开翅膀'), wide && wingMotion);
-    if (wide) {
-      toggle.click();
-      assert.deepEqual(calls, [['set', { key: 'wingMotion', value: !wingMotion }]]);
+    const { find, menu, calls } = fixture({ s: { wingMotion }, view: { wide, zoom: 2.25 } });
+    assert(!menu.some(x=>x.label==='Live2D 互动'));
+    const previews=find('动作预览').submenu;
+    assert(!previews.some(x=>x.type==='checkbox'));
+    const wings=previews.find(x=>x.label==='展开翅膀');
+    assert.equal(!!wings, wide && wingMotion);
+    if(wings){
+      wings.click();
+      assert.deepEqual(calls,[['preview','wings']]);
     }
   }
 });
 
-test('deep saver takes precedence without changing the stored adaptive preference', () => {
+test('legacy flags map to one idle mode and each click sends a single choice', () => {
+  const modes = ['adaptive', 'saver', 'constant'];
   for (const saver of [false, true]) for (const adaptive of [false, true]) {
     const { find, calls } = fixture({ s: { saver, adaptive } });
-    const options = find('外观设置', '画质与帧率').submenu;
-    const auto = options.find(x => x.label?.startsWith('自适应帧率'));
-    assert.equal(auto.checked, adaptive);
-    assert.equal(auto.enabled, !saver);
-    options.find(x => x.label?.startsWith('深度节能')).click();
-    assert.deepEqual(calls, [['set', { key: 'saver', value: !saver }]]);
+    const selected = saver ? 'saver' : adaptive ? 'adaptive' : 'constant';
+    const options = ['空闲降帧（默认）', '深度节能', '保持目标帧率'].map(label => find('画质与帧率', label));
+    assert.deepEqual(options.map(item => item.checked), modes.map(mode => mode === selected));
+    for (const option of options) option.click();
+    assert.deepEqual(calls, modes.map(value => ['set', { key: 'idleMode', value }]));
   }
 });
 
@@ -142,8 +156,7 @@ test('changing click volume does not unmute or change render mode',()=>{
   assert.equal(find('声音与点击','点击音效').checked,false);
   assert.equal(find('声音与点击','音量','40%').checked,true);
   find('声音与点击','音量','60%').click();
-  find('Live2D 互动','跟随幅度','0% · 只动眼睛').click();
-  assert.deepEqual(calls,[['set',{key:'soundVolume',value:.6}],['set',{key:'followStrength',value:0}]]);
+  assert.deepEqual(calls,[['set',{key:'soundVolume',value:.6}]]);
 });
 
 test('runtime availability controls sound, legacy position, wing options and tray visibility', () => {
@@ -156,8 +169,7 @@ test('runtime availability controls sound, legacy position, wing options and tra
   assert.equal(find('显示与位置', '沿用旧挂件位置和大小（只读）').enabled, false);
   assert.ok(!find('外观设置').submenu.some(x => x.label === '完整翼尖'));
   assert.equal(find('外观设置', '取景').submenu.length, 4);
-  assert.ok(!find('Live2D 互动').submenu.some(x => ['陪伴动作', '看向额度', '翅膀动作'].includes(x.label)));
-  assert.ok(!find('Live2D 互动', '动作预览').submenu.some(x => ['等待确认', '忙完伸懒腰', '悄悄打招呼', '展开翅膀'].includes(x.label)));
+  assert.ok(!find('动作预览').submenu.some(x => ['等待确认', '忙完伸懒腰', '悄悄打招呼', '展开翅膀'].includes(x.label)));
   find('声音与点击', '随播放音量律动（仅本次）').click();
   find('显示挂件').click();
   assert.deepEqual(calls, [['set', { key: 'music', value: false }], ['hide', undefined]]);
@@ -181,13 +193,13 @@ test('all actions and setting keys dispatch through command without Electron', (
   assert.deepEqual(values('preview'), ['thinking', 'done', 'waiting', 'stretch', 'invite', 'sleep', 'idle', 'wings', 'stars', 'winkLeft', 'winkRight', 'rub']);
   const settings = values('set');
   assert.deepEqual(new Set(settings.map(v => v.key)), new Set([
-    'mode', 'adaptive', 'companion', 'wingMotion', 'quotaLook', 'followHost', 'music', 'saver', 'preferDiscrete', 'scale', 'bubbleScale', 'bubbleFit', 'frameLimit',
-    'followMouse', 'followStrength', 'naps', 'soundOn', 'soundVolume', 'autoQuoteEnabled', 'bubbleTapAdvance', 'autoQuoteIntervalSeconds', 'autoStart', 'zoom',
+    'mode', 'idleMode', 'followHost', 'music', 'preferDiscrete', 'scale', 'bubbleScale', 'bubbleFit', 'frameLimit',
+    'soundOn', 'soundVolume', 'autoQuoteEnabled', 'bubbleTapAdvance', 'autoQuoteIntervalSeconds', 'autoStart', 'zoom',
   ]));
   const options = key => settings.filter(v => v.key === key).map(v => v.value);
   assert.deepEqual(options('autoQuoteIntervalSeconds'), [60, 300, 900]);
   assert.deepEqual(options('zoom'), [0, 1, 1.94, 2.25, 2.6]);
-  assert.deepEqual(options('mode'), ['lite', 'full']);
+  assert.deepEqual(options('mode'), ['full', 'lite']);
   assert.deepEqual(options('followHost'), [true, false]);
   assert.deepEqual(options('bubbleTapAdvance'), [true]);
 });

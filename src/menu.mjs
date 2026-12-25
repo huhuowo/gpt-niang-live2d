@@ -1,3 +1,5 @@
+import { idleMode } from './settings.mjs';
+
 const sizes = [.6, .65, .8, .85, .9, 1, 1.2, 1.4, 1.6, 1.8, 2];
 const intervals = [60, 300, 900];
 const percent = value => Math.round(value * 100) + '%';
@@ -37,6 +39,20 @@ export function widgetMenu({
     action(showingQuota ? '收起额度' : '查看额度', 'quota'),
     action('刷新额度', 'refresh'),
     action('换一句台词', 'quote'),
+    action('设置与实时占用…', 'panel'),
+    group('画质与帧率', [
+      ...choices('mode', [['完整版（默认）', 'full'], ['轻量版', 'lite']], s.mode ?? 'full'),
+      divider(),
+      ...choices('frameLimit', [['60 FPS', 60], ['50 FPS', 50]], s.frameLimit ?? 60),
+      divider(),
+      ...choices('idleMode', [
+        ['空闲降帧（默认）', 'adaptive'],
+        ['深度节能', 'saver'],
+        ['保持目标帧率', 'constant'],
+      ], idleMode(s)),
+      divider(),
+      toggle('优先独显（重启挂件生效）', 'preferDiscrete', s.preferDiscrete !== false),
+    ]),
     divider(),
     group('更换形象', [
       { label: who || '龙娘 · 实时挂件', toolTip: credit || '', enabled: false },
@@ -54,15 +70,6 @@ export function widgetMenu({
       action('恢复推荐比例', 'defaults'),
       divider(),
       group('取景', zoom),
-      group('画质与帧率', [
-        ...choices('mode', [['轻量 · 压缩大贴图', 'lite'], ['完整 · 原始贴图', 'full']]),
-        divider(),
-        ...choices('frameLimit', [['50 帧/秒', 50], ['60 帧/秒', 60]], s.frameLimit ?? 60),
-        divider(),
-        { ...toggle('自适应帧率 · 空闲 30 → 20 帧', 'adaptive', s.adaptive !== false), enabled: !s.saver },
-        toggle('深度节能 · 优先降至 4 或 8 帧', 'saver'),
-        toggle('优先独显（重启挂件生效）','preferDiscrete',s.preferDiscrete!==false),
-      ]),
     ]),
     group('声音与点击', [
       { ...toggle('点击音效', 'soundOn', s.soundOn && clicksAvailable), enabled: clicksAvailable },
@@ -84,32 +91,21 @@ export function widgetMenu({
       { ...action('沿用旧挂件位置和大小（只读）', 'legacy'), enabled: legacyAvailable },
       action('移到桌面右下角', 'corner'),
     ]),
-    group('Live2D 互动', [
-      toggle('跟随桌面鼠标', 'followMouse'),
-      ...(isAstra?[group('跟随幅度', presets('followStrength', [0,.5,.8,1,1.2],
-        v=>v===0?'0% · 只动眼睛':percent(v)+(v===1?' · 默认':''),s.followStrength??1))]:[]),
+    group('动作预览', [
+      preview('低头思考', 'thinking'), preview('抬头微笑', 'done'),
       ...(isAstra ? [
-        toggle('陪伴动作', 'companion', s.companion !== false),
-        { ...toggle('翅膀动作', 'wingMotion', s.wingMotion !== false), enabled: !!view.wide && view.wingRoom !== false },
-        toggle('看向额度', 'quotaLook', s.quotaLook !== false),
-        toggle('空闲打盹 · 2–5 分钟', 'naps'),
+        preview('等待确认', 'waiting'), preview('忙完伸懒腰', 'stretch'),
+        preview('悄悄打招呼', 'invite'), preview('闭眼打盹', 'sleep'),
       ] : []),
-      group('动作预览', [
-        preview('低头思考', 'thinking'), preview('抬头微笑', 'done'),
-        ...(isAstra ? [
-          preview('等待确认', 'waiting'), preview('忙完伸懒腰', 'stretch'),
-          preview('悄悄打招呼', 'invite'), preview('闭眼打盹', 'sleep'),
-        ] : []),
-        preview('恢复跟随', 'idle'),
-        divider(),
-        ...(isAstra && view.wide && view.wingRoom !== false && s.wingMotion !== false ? [preview('展开翅膀', 'wings')] : []),
-        preview('星星眼', 'stars'), preview('眨左眼', 'winkLeft'),
-        preview('眨右眼', 'winkRight'), preview('摸摸头', 'rub'),
-      ]),
+      preview('恢复跟随', 'idle'),
+      divider(),
+      ...(isAstra && view.wide && view.wingRoom !== false && s.wingMotion !== false ? [preview('展开翅膀', 'wings')] : []),
+      preview('星星眼', 'stars'), preview('眨左眼', 'winkLeft'),
+      preview('眨右眼', 'winkRight'), preview('摸摸头', 'rub'),
+      divider(),
       action('Codex 联动说明', 'hooks'),
     ]),
     divider(),
-    action('设置与实时占用…', 'panel'),
     action('关于与署名', 'about'),
     action(manualHide ? '显示挂件' : '隐藏并暂停', 'hide'),
     action('退出实时挂件', 'quit'),

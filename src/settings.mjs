@@ -1,12 +1,33 @@
+import {defaultSize,resized} from './position.mjs';
+
 // Only copy public controls across the panel boundary. Never expose paths or account data.
 const toggles=['stars','rub','touch','glances','reactions','signals','followMouse','naps','companion','adaptive','wingMotion','quotaLook'];
+// Keep historical benchmark runs on their original baseline. User launches default to full.
+export function startupMode(saved,args=[],benchmark=false){
+  if(args.includes('--full'))return 'full';
+  if(args.includes('--lite')||benchmark)return 'lite';
+  return saved==='lite'?'lite':'full';
+}
+// Preferences still use the two legacy flags, so existing profiles need no migration.
+export function idleMode(s){
+  return s.saver?'saver':s.adaptive===false?'constant':'adaptive';
+}
+export function idleFlags(value){
+  if(!validOption('idleMode',value))throw Error('invalid idle mode');
+  return {adaptive:value!=='constant',saver:value==='saver'};
+}
 export function features(raw={}){
   const values=Object.fromEntries(toggles.map(k=>[k,raw[k]!==false]));
   return {...values,followStrength:validOption('followStrength',raw.followStrength)?raw.followStrength:1,lens:validOption('lens',raw.lens)?raw.lens:1,saver:raw.saver===true,trim:validOption('trim',raw.trim)?raw.trim:3,frameLimit:raw.frameLimit===50?50:60};
 }
+export function restoredSettings(s){
+  return resized({...s,...features(),mode:startupMode(),bubbleFit:'balanced',zoom:undefined,
+    preferDiscrete:true,followHost:true,bubbleTapAdvance:false,soundOn:true,soundVolume:.9,
+    autoQuoteEnabled:false,autoQuoteIntervalSeconds:60},defaultSize,true);
+}
 export function wingRoom({lens=1,trim=3}){return lens<=1&&trim<=6;}
 export function panelState(s,{music,loading,astra}){
-  return {...features(s),mode:s.mode,scale:s.scale,followHost:s.followHost,autoStart:s.autoStart!==false,
+  return {...features(s),idleMode:idleMode(s),mode:s.mode,scale:s.scale,followHost:s.followHost,autoStart:s.autoStart!==false,
     bubbleScale:s.bubbleScale??s.scale,bubbleFit:s.bubbleFit??'balanced',
     whole:s.zoom===1,zoom:s.zoom??(astra?0:1),music,loading,astra};
 }
@@ -17,6 +38,8 @@ export function validOption(key,value){
   if(key==='followStrength')return Number.isFinite(value)&&value>=0&&value<=1.2;
   if(key==='trim')return Number.isInteger(value)&&value>=0&&value<=50;
   if(key==='lens')return Number.isFinite(value)&&value>=.75&&value<=1.3;
+  if(key==='resetDefaults')return value===true;
+  if(key==='idleMode')return ['adaptive','saver','constant'].includes(value);
   if(key==='mode')return value==='lite'||value==='full';
   if(key==='scale'||key==='bubbleScale')return Number.isFinite(value)&&value>=.5&&value<=2;
   return [...toggles,'music','followHost','saver','autoStart'].includes(key)&&typeof value==='boolean';
