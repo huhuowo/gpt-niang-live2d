@@ -1,7 +1,6 @@
 import koffi from 'koffi';
 import { performance } from 'node:perf_hooks';
 
-const hostName = /^(?:ChatGPT|Codex)\.exe$/i;
 const ptrSize = koffi.sizeof('void *');
 const processEntry = koffi.struct({
   size: 'uint32_t', usage: 'uint32_t', pid: 'uint32_t', defaultHeap: 'uintptr_t',
@@ -22,7 +21,7 @@ function nativeWindows() {
   const family = kernel.func('int32_t __stdcall GetPackageFamilyName(intptr_t process, _Inout_ uint32_t *length, void *name)');
   function codexPackage(pid){
     // Recent Microsoft Store builds also use ChatGPT.exe. Only query the
-    // app identity of that ambiguous foreground executable, never its title.
+    // app identity of that ambiguous executable, never its title.
     const h=open(0x1000,0,pid); // PROCESS_QUERY_LIMITED_INFORMATION
     if(!Number(h))return false;
     try{
@@ -47,34 +46,19 @@ function nativeWindows() {
   return {
     // TOOLHELP gives executable basenames without opening foreign processes.
     foreground() { return Number(foreground()); },
-    behind(widget, host) {
-      const prev = 3; // GW_HWNDPREV, towards the top of the Z order
-      if (Number(adjacent(host, prev)) === widget) return false;
-      // HWNDs can disappear or change order during traversal. Only act on a
-      // positive match, and don't fight a host pinned by the user.
-      let h = widget;
-      for (let i = 0; h && i < 64; i++) {
-        h = Number(adjacent(h, prev));
-        if (h === host) return !(style(host, -20) & 8); // GWL_EXSTYLE, WS_EX_TOPMOST
-      }
-      return false;
-    },
-    candidates(targetPid = 0) {
+    candidates() {
       const ids = new Set();
       const snap = snapshot(2, 0); // TH32CS_SNAPPROCESS
-      if (Number(snap) === -1) return targetPid ? null : ids;
+      if (Number(snap) === -1) return ids;
       try {
         entry.writeUInt32LE(entry.length);
         for (let ok = first(snap, entry); ok; ok = next(snap, entry)) {
           const pid = entry.readUInt32LE(pidOffset);
-          if (targetPid && pid !== targetPid) continue;
           const end = entry.indexOf('\0', nameOffset, 'utf16le');
           if (end > nameOffset && end <= nameOffset + 520 && pid !== process.pid) {
             const name = entry.toString('utf16le', nameOffset, end);
-            if (targetPid ? /^Codex\.exe$/i.test(name) || (/^ChatGPT\.exe$/i.test(name) && codexPackage(pid))
-                          : hostName.test(name)) ids.add(pid);
+            if (/^Codex\.exe$/i.test(name) || (/^ChatGPT\.exe$/i.test(name) && codexPackage(pid))) ids.add(pid);
           }
-          if (targetPid) break;
         }
       } finally { close(snap); }
       return ids;
@@ -87,7 +71,8 @@ function nativeWindows() {
       return ownerPid(h, out) ? out[0] : 0;
     },
     visible(h) {
-      return !!shown(h) && !iconic(h) &&
+      return !!shown(h) && !iconic(h) && !Number(adjacent(h, 4)) && // GW_OWNER
+        !(style(h, -20) & 0x80) && // WS_EX_TOOLWINDOW
         (attr(h, 14, cloak, 4) !== 0 || cloak.readUInt32LE() === 0);
     },
     bounds(h) {
@@ -100,73 +85,38 @@ function nativeWindows() {
   };
 }
 
-// Only the foreground HWND matters here. Never substitute a larger window or
-// a background ChatGPT window. Keep this history separate from host() scans.
-function foregroundReader(win, now) {
-  let last = null, checkedPid = 0, codex = false, recheck = -Infinity;
-  return () => {
-    const active = win.foreground();
-    const owner = active && win.pid(active);
-    const ownMenu = owner === process.pid;
-    const previous = last;
-    last = null;
-    if (!owner || (ownMenu && !previous)) return null;
-    const handle = ownMenu ? previous.handle : active;
-    const pid = ownMenu ? win.pid(handle) : owner;
-    if (!pid || (ownMenu && pid !== previous.pid)) return null;
-
-    // Check HWND ownership on every tick. Only decode the target executable's
-    // basename on a PID change or periodic retry, including while hidden.
-    const t = now();
-    if (pid !== checkedPid || t >= recheck) {
-      const ids = win.candidates(pid);
-      checkedPid = pid;
-      codex = ids?.has(pid) === true;
-      recheck = t + (ids == null ? 1000 : codex ? 5000 : 15000);
-    }
-    if (!codex || !win.visible(handle)) return null;
-    const r = win.bounds(handle);
-    if (!r || r.width < 320 || r.height < 240) return null;
-    // Foreground or handle ownership can change while taking the snapshot.
-    if (win.foreground() !== active || win.pid(handle) !== pid) return null;
-    last = { handle, pid };
-    return { ...r, visible: true, handle };
-  };
-}
-
+// Prefer the active Codex window. Switching to another app keeps the last
+// usable host, including its position, until it is minimized or closed.
 function hostReader(win, now) {
-  let last = null, lastPid = 0, refresh = -Infinity;
+  let last = null, ids = new Set(), refresh = -Infinity, search = -Infinity;
+  let previousFocus = 0;
+  function candidate(handle) {
+    if (!handle) return null;
+    const pid = win.pid(handle);
+    if (!ids.has(pid) || !win.visible(handle)) return null;
+    const r = win.bounds(handle);
+    if (!r || r.width < 320 || r.height < 240 || win.pid(handle) !== pid) return null;
+    return { ...r, handle, visible: true };
+  }
   return () => {
-    const t = now();
-    const valid = last && win.pid(last.handle) === lastPid;
-    if (!valid) last = null;
-    let best = null, owner = 0;
-    function consider(handle, pid) {
-      if (!win.visible(handle)) return;
-      const r = win.bounds(handle);
-      if (!r || r.width < 320 || r.height < 240) return;
-      const area = r.width * r.height;
-      if (!best || area > best.width * best.height ||
-          (area === best.width * best.height && handle === last?.handle)) {
-        best = { ...r, visible: true, handle };
-        owner = pid;
-      }
+    const t = now(), active = win.foreground();
+    const switched = previousFocus !== active;
+    previousFocus = active;
+    if (t >= refresh || (switched && active && !ids.has(win.pid(active)))) {
+      ids = win.candidates();
+      refresh = t + (ids.size ? 5000 : 1000);
     }
-    // Query moving windows on every poll and rescan periodically or on host loss.
-    if (valid && t < refresh) consider(last.handle, lastPid);
-    if (t >= refresh || (!best && last?.visible) || (!valid && lastPid)) {
-      best = null;
-      const ids = win.candidates();
+    let best = candidate(active) || candidate(last?.handle);
+    if (!best && (last?.visible || switched || t >= search)) {
       if (ids.size) win.each(h => {
-        const pid = win.pid(h);
-        if (ids.has(pid)) consider(h, pid);
+        const w = candidate(h);
+        if (w && (!best || w.width * w.height > best.width * best.height)) best = w;
       });
-      if (!ids.has(lastPid)) last = null;
-      refresh = t + 1000;
+      search = t + 500;
     }
-    last = best ?? (last && { ...last, visible: false });
-    lastPid = best ? owner : last ? lastPid : 0;
-    return last && { ...last };
+    if (best) last = best;
+    else if (last) last = ids.has(win.pid(last.handle)) ? { ...last, visible: false } : null;
+    return last;
   };
 }
 
@@ -258,8 +208,7 @@ export function watchKeyboardIdle(win,activity){
 }
 
 export function createDesktop({ win, com, now = () => performance.now() } = {}) {
-  let disposed = false, enabled = false, find = null, activeHost = null;
-  let liftedHost = 0, retryLift = 0;
+  let disposed = false, enabled = false, find = null;
   let meter = null, refresh = -Infinity;
   function stop() {
     meter?.close();
@@ -268,27 +217,9 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
   }
   return {
     windowExists(handle) { return !!(handle && !disposed && win?.pid(handle)); },
-    ensureAboveHost(widget, host) {
-      if (disposed || !host || !win || win.foreground() !== host) return;
-      const t = now();
-      if (host === liftedHost && t < retryLift) return;
-      const raw = widget.getNativeWindowHandle();
-      const handle = raw.length === 8 ? Number(raw.readBigUInt64LE()) : raw.readUInt32LE();
-      if (!win.behind(handle, host) || win.foreground() !== host) return;
-      // moveTop() can leave a non-activating window behind the foreground app.
-      // Return immediately to the normal band, without activating the widget.
-      liftedHost = host;
-      retryLift = t + 750;
-      try { widget.setAlwaysOnTop(true); }
-      finally { widget.setAlwaysOnTop(false); }
-    },
-    host(requireForeground = false) {
+    host() {
       if (disposed || (!win && process.platform !== 'win32')) return null;
       win ??= nativeWindows();
-      if (requireForeground) {
-        activeHost ??= foregroundReader(win, now);
-        return activeHost();
-      }
       find ??= hostReader(win, now);
       return find();
     },
@@ -319,7 +250,7 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
     dispose() {
       disposed = true;
       enabled = false;
-      find = activeHost = null;
+      find = null;
       stop();
     }
   };

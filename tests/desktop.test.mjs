@@ -31,10 +31,8 @@ function mockWindows(t, windows) {
     CloseHandle(h) { if(h===7)counts.closed++; },
     GetForegroundWindow() { return counts.foreground; },
     GetWindow(h, direction) {
-      assert.equal(direction, 3);
-      counts.steps = (counts.steps || 0) + 1;
-      if (counts.switchAt === h) counts.foreground = 99;
-      return windows[h]?.above || 0;
+      assert.equal(direction, 4);
+      return windows[h]?.owner || 0;
     },
     GetWindowLongW(h, field) {
       assert.equal(field, -20);
@@ -70,7 +68,7 @@ function mockWindows(t, windows) {
 
 test('top-level windows: filter executable, visibility, size and self; follow movement and host loss',
   { skip: process.platform !== 'win32' }, t => {
-    const base = { pid: 777001, name: 'ChatGPT.exe', x: -1280, y: 10, width: 1280, height: 720 };
+    const base = { pid: 777001, name: 'ChatGPT.exe', family: 'OpenAI.Codex_2p2nqsd0c76g0', x: -1280, y: 10, width: 1280, height: 720 };
     const windows = {
       1: { ...base, width: 2800, pid: 777002, name: 'other-ChatGPT.exe' },
       2: { ...base, height: 22 },
@@ -104,137 +102,78 @@ test('top-level windows: filter executable, visibility, size and self; follow mo
     assert.equal(desktop.host(), null);
   });
 
-test('packaged Codex and ordinary ChatGPT can share an executable basename', {skip:process.platform!=='win32'}, t=>{
-  const w={x:10,y:0,width:1150,height:725,name:'ChatGPT.exe'};
-  const calls=mockWindows(t,{1:{...w,pid:701111,family:'OpenAI.Codex_2p2nqsd0c76g0'},
-    2:{...w,pid:702222,family:'OpenAI.ChatGPT_2p2nqsd0c76g0'}});
-  const d=createDesktop();
-  calls.foreground=1;assert.equal(d.host(true).handle,1);
-  calls.foreground=2;assert.equal(d.host(true),null);
-  calls.foreground=1;assert.equal(d.host(true).handle,1);
-  d.dispose();
-});
-test('foreground follow selects the active Codex window, never ChatGPT or the largest window',
+test('packaged Codex is followed even behind ordinary ChatGPT, never the reverse',
+  { skip: process.platform !== 'win32' }, t => {
+    const w = { x: 10, y: 0, width: 1150, height: 725, name: 'ChatGPT.exe' };
+    const windows = { 1: { ...w, pid: 701111, family: 'OpenAI.Codex_2p2nqsd0c76g0' },
+      2: { ...w, pid: 702222, width: 2200, family: 'OpenAI.ChatGPT_2p2nqsd0c76g0' } };
+    const calls = mockWindows(t, windows);
+    const d = createDesktop();
+    calls.foreground = 2;
+    assert.equal(d.host().handle, 1);
+    windows[1].iconic = true;
+    assert.equal(d.host().visible, false);
+    windows[1].iconic = false;
+    assert.equal(d.host().visible, true);
+    d.dispose();
+  });
+
+test('switching away preserves the last Codex window until it is minimized or closed',
   { skip: process.platform !== 'win32' }, t => {
     const base = { pid: 778001, name: 'CoDeX.ExE', x: -910, y: 18, width: 830, height: 600 };
-    const windows = {
-      1: { ...base, width: 1500 },
-      2: { ...base },
-      3: { ...base, pid: 778002, name: 'ChatGPT.exe', width: 2400 },
-      4: { ...base, pid: 778003, name: 'OtherCodex.exe' },
-      5: { ...base, pid: process.pid, name: 'Widget.exe' },
-    };
+    const windows = { 1: { ...base, width: 1500 }, 2: { ...base },
+      3: { ...base, pid: 778003, name: 'Other.exe' },
+      4: { ...base, pid: process.pid, name: 'Widget.exe' } };
     const calls = mockWindows(t, windows);
     let time = 0;
     const d = createDesktop({ now: () => time });
-    assert.equal(d.host(true), null);
-    calls.foreground = 5;
-    assert.equal(d.host(true), null);
-    calls.foreground = 2;
-    assert.deepEqual(d.host(true), { handle: 2, visible: true, x: -910, y: 18, width: 830, height: 600 });
-    windows[2].x = -727;
-    assert.equal(d.host(true).x, -727);
-    calls.foreground = 1;
-    assert.equal(d.host(true).handle, 1);
-    assert.equal(calls.scans, 1);
-    calls.foreground = 3;
-    assert.equal(d.host(true), null);
-    calls.foreground = 4;
-    for (let i = 0; i < 30; i++) {
-      time += 400;
-      assert.equal(d.host(true), null);
-    }
-    assert.equal(calls.scans, 3);
-    assert.equal(calls.enumerations, 0);
-    assert.equal(d.host().handle, 3, 'legacy reader still picks the largest eligible host');
-    assert.equal(d.host(true), null);
+    const focus = id => { calls.foreground = id; return d.host(); };
+    assert.equal(focus(3).handle, 1);
+    assert.equal(focus(2).handle, 2);
+    windows[2].x = 15;
+    assert.deepEqual(focus(3), { handle: 2, visible: true, x: 15, y: 18, width: 830, height: 600 });
+    assert.equal(focus(4).handle, 2);
+    assert.equal(focus(0).handle, 2);
+    for (let i = 0; i < 100; i++) { time += 125; assert.equal(focus(3).handle, 2); }
+    assert.equal(calls.enumerations, 1, 'no full window scans during steady follow');
+    windows[2].iconic = true;
+    assert.equal(d.host().handle, 1);
+    windows[1].iconic = true;
+    assert.equal(d.host().visible, false);
+    windows[2].iconic = false; time += 500;
+    assert.equal(d.host().handle, 2);
+    delete windows[2];
+    assert.equal(d.host(), null);
     assert.equal(calls.scans, calls.closed);
     d.dispose();
-    assert.equal(d.host(true), null);
   });
 
-test('foreground follow keeps an own menu attached only to the last valid Codex window',
+test('hidden, cloaked, owned, tool and undersized Codex windows cannot keep the widget up',
   { skip: process.platform !== 'win32' }, t => {
     const base = { pid: 779001, name: 'Codex.exe', x: 0, y: 12, width: 1024, height: 680 };
-    const windows = {
-      1: { ...base },
-      2: { ...base, pid: process.pid, name: 'Widget.exe' },
-      3: { ...base, pid: 779003, name: 'Other.exe' },
-    };
+    const windows = { 1: { ...base } };
     const calls = mockWindows(t, windows);
-    const d = createDesktop({ now: () => 0 });
-    const focus = id => { calls.foreground = id; return d.host(true); };
-    assert.equal(focus(1).handle, 1);
-    windows[1].y = 60;
-    assert.equal(focus(2).y, 60);
-    assert.equal(focus(2).handle, 1);
-    assert.equal(focus(3), null);
-    assert.equal(focus(2), null, 'tray must not bring Codex over an unrelated application');
-    for (const item of [{ hidden: true }, { iconic: true }, { cloaked: true }, { height: 100 }, { width: 160 }]) {
-      windows[1] = { ...base };
-      assert.equal(focus(1).handle, 1);
-      Object.assign(windows[1], item);
-      assert.equal(focus(2), null);
-      assert.equal(focus(1), null);
-    }
-    windows[1] = { ...base };
-    assert.equal(focus(1).handle, 1);
-    windows[1] = { ...base, pid: 779002, name: 'Other.exe' };
-    assert.equal(focus(2), null, 'reused HWND must not be mistaken for the previous host');
-    assert.equal(focus(1), null);
-    delete windows[1];
-    assert.equal(focus(1), null);
-    assert.equal(calls.enumerations, 0);
-    assert.equal(calls.scans, calls.closed);
-    d.dispose();
-  });
-
-test('a visible widget covered by foreground Codex is lifted once without keeping topmost',
-  { skip: process.platform !== 'win32' }, t => {
-    const host = { pid: 789101, name: 'Codex.exe', x: 0, y: 0, width: 1100, height: 700 };
-    const windows = { 1: host, 2: { pid: process.pid, name: 'Widget.exe', above: 3 },
-      3: { pid: 789103, name: 'Other.exe', above: 1 } };
-    const calls = mockWindows(t, windows);
-    let time = 0;
-    const d = createDesktop({ now: () => time });
+    const d = createDesktop();
     calls.foreground = 1;
-    const active = d.host(true).handle;
-    const changes = [];
-    const widget = { getNativeWindowHandle: () => Buffer.from([2, 0, 0, 0, 0, 0, 0, 0]),
-      setAlwaysOnTop: value => changes.push(value) };
-    const check = () => d.ensureAboveHost(widget, active);
-    check();
-    assert.deepEqual(changes, [true, false]);
-    check();
-    assert.equal(changes.length, 2, 'no repeated lifts every tick');
-    time += 1000;
-    host.above = 2; windows[2].above = 0;
-    check();
-    host.above = 0; windows[2].above = 3;
-    calls.foreground = 2; check(); // own menu
-    calls.foreground = 1; host.exStyle = 8; check(); // pinned host
-    host.exStyle = 0; calls.switchAt = 3; check();
-    assert.equal(calls.foreground, 99);
-    calls.foreground = 1; calls.switchAt = 0;
-    windows[3].above = 2; calls.steps = 0; check(); // order changed during the scan
-    assert.ok(calls.steps <= 65);
-    assert.equal(changes.length, 2);
-    windows[3].above = 1; check();
-    assert.deepEqual(changes, [true, false, true, false]);
+    for (const patch of [{ hidden: true }, { iconic: true }, { cloaked: true }, { owner: 8 },
+      { exStyle: 0x80 }, { height: 100 }, { width: 160 }]) {
+      windows[1] = { ...base };
+      assert.equal(d.host().visible, true);
+      Object.assign(windows[1], patch);
+      assert.equal(d.host().visible, false);
+    }
+    windows[1] = { ...base, pid: 779002, name: 'Other.exe' };
+    assert.equal(d.host(), null, 'a reused HWND is not a Codex window');
     d.dispose();
   });
 
-test('foreground follow rejects a focus change while checking executable membership', () => {
-  let active = 4;
-  const win = {
-    foreground: () => active,
-    pid: h => 780000 + h,
-    candidates(pid) { active = 8; return new Set([pid]); },
-    visible: () => true,
-    bounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
-  };
+test('a changing window owner during a lookup invalidates the result', () => {
+  let owner = 780004;
+  const win = { foreground: () => 4, pid: () => owner, candidates: () => new Set([780004]),
+    visible: () => true, bounds() { owner++; return { x: 0, y: 0, width: 900, height: 700 }; },
+    each(visit) { visit(4); } };
   const d = createDesktop({ win });
-  assert.equal(d.host(true), null);
+  assert.equal(d.host(), null);
   d.dispose();
 });
 

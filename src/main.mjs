@@ -128,7 +128,7 @@ function syncTray(){
 const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes:300,used:32,remaining:68,resetsAt:Date.now()/1e3+5200},{minutes:10080,used:16,remaining:84,resetsAt:Date.now()/1e3+164000}]};
 let adapter='',sampling=false;
 const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra}),
-  hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待 Codex 前台':'隐藏停绘',
+  hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待未最小化的 Codex 窗口':'隐藏停绘',
   apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:id=>send('meter',id)});
 const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
   readLines(join(root,'upstream','windows-js','assets','quotes.json'))],bench?()=>0:Math.random);
@@ -171,7 +171,7 @@ function toFrame(r){return {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.heig
 function getFrame(){
   hostHidden=false;
   if(s.followHost&&!bench){
-    const host=desktop.host(true);
+    const host=desktop.host();
     if(host?.visible){
       if(activeHandle!==host.handle)lastBounds=null;
       activeHandle=host.handle;
@@ -230,17 +230,12 @@ function setHidden(value){
 function syncWindow(){
   if(!alive()||!ready||bench)return;
   const visible=!manualHide&&!hostHidden;
-  if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
-  // If Windows hid the window independently, repair it on the next foreground tick.
-  if(visible===draw&&win.isVisible()===visible){
-    // A visible window can still be underneath Codex. Repair its order
-    // without replaying the greeting or restarting the renderer.
-    if(visible&&s.followHost&&!press&&!panel.sampling)desktop.ensureAboveHost(win,activeHandle);
-    return;
-  }
+  // Follow the Codex bounds even while a different application has focus.
+  if(visible&&!win.isAlwaysOnTop())win.setAlwaysOnTop(true);
+  if(visible===draw&&win.isVisible()===visible)return;
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
-  if(visible){lastCursor='';checkPointer();win.showInactive();if(s.followHost&&!panel.sampling)win.moveTop();}else {press=null;hit(false);win.hide();}
+  if(visible){lastCursor='';checkPointer();win.showInactive();}else {press=null;hit(false);win.hide();}
   send('run',visible);panel.reset();
   const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
   if(greet(performance.now(),visible,eligible&&(!visible||(
@@ -291,11 +286,10 @@ function poll(){
 function tick(){
   if(unload)return;
   if(!manualHide){
-    const prev=frame,lastHost=activeHandle;
+    const prev=frame;
     frame=getFrame();
     if(!hostHidden&&!press&&(!lastBounds||!prev||prev.left!==frame.left||prev.right!==frame.right||
        prev.top!==frame.top||prev.bottom!==frame.bottom))position();
-    if(draw&&!hostHidden&&s.followHost&&lastHost!==activeHandle&&!panel.sampling)win.moveTop();
   }
   syncWindow();retireIfClosed();scene.tick();
   if(previewUntil&&performance.now()>=previewUntil){previewUntil=0;activity();send('state',work);}
@@ -648,7 +642,7 @@ app.whenReady().then(async()=>{
   session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}));
   win=new BrowserWindow({width:378,height:378,show:false,frame:false,transparent:true,resizable:false,
-    hasShadow:false,alwaysOnTop:!bench&&!s.followHost,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
+    hasShadow:false,alwaysOnTop:!bench,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
     webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'preload.cjs'),backgroundThrottling:false}});
   // app.exit() skips before-quit. Cancel both pollers even on forced teardown.
   win.once('closed',shutdown);
