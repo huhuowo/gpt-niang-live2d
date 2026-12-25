@@ -1,5 +1,13 @@
 export const moods=['warm','proud','curious','tease','deadpan','shy','sulk'];
 const smooth=x=>{const t=Math.min(1,Math.max(x,0));return t*t*(3-2*t);};
+// Both a tap and a playful reply use the same quick squeeze and slower
+// release. Mark the lead-in and settle too, when the lids can be level.
+export function winkPose(p,side,age){
+  const amount=smooth(age/150)*smooth((730-age)/270);
+  p['ParamEye'+side+'Open']=1-amount;
+  p['ParamEye'+side+'Smile']=.16*amount;
+  if(age>=-100&&age<920)return {side,closing:age<460};
+}
 // All motions are local to the face. Do not drive the two head keyforms.
 export function expression(action,mood,age){
   if(age<0||age>1900||!moods.includes(mood))return;
@@ -17,7 +25,7 @@ export function expression(action,mood,age){
       roll=-6;open=.2;brow=.46;side=.28*(1-late);pitch=.18;break;
     case 'tease':
       roll=5;mouth=.97;open=.16;smile=.54;
-      p.ParamEyeROpen=1-blink;p.ParamEyeRSmile=blink;break;
+      action.wink=winkPose(p,'R',age-290);break;
     case 'deadpan':
       lid=.56;mouth=-.18+.52*late;side=-.5*(1-late);brow=-.22;roll=-2;break;
     case 'shy':

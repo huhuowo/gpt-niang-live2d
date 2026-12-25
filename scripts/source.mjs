@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {crc32,deflateRawSync} from 'node:zlib';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=[
+  'tests/typing.test.mjs','tests/wink.test.mjs',
   'runtime.sha256','src/launch.mjs','src/update-bundle.mjs','src/updater.mjs','src/update-feed.mjs',
   'scripts/runtime.mjs','tests/update-bundle.test.mjs','tests/updater.test.mjs','tests/update-feed.test.mjs',
   '.gitignore','package.json','package-lock.json','LICENSE','README.md','THIRD_PARTY_NOTICES.md','start.cmd',

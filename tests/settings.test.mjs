@@ -28,7 +28,7 @@ test('restore defaults keeps the model, anchor, position, startup and update pre
     autoQuoteEnabled:true,bubbleFit:'manual',frameLimit:50,stars:false,zoom:2.25,saver:true,soundOn:false};
   const restored=restoredSettings(saved);
   for(const name of ['model','side','anchor','right','autoStart','autoUpdate'])assert.equal(restored[name],saved[name]);
-  assert.equal(restored.scale,.85);assert.equal(restored.bubbleScale,.65);
+  assert.equal(restored.scale,.8);assert.equal(restored.bubbleScale,.6);
   assert.equal(restored.mode,'full');assert.equal(restored.frameLimit,60);
   assert.equal(restored.zoom,undefined);assert.equal(restored.autoQuoteEnabled,false);
   assert.equal(restored.showTray,false);

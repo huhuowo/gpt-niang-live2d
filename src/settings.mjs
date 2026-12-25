@@ -2,6 +2,14 @@ import {defaultSize,resized} from './position.mjs';
 
 // Only copy public controls across the panel boundary. Never expose paths or account data.
 const toggles=['stars','rub','touch','glances','reactions','signals','followMouse','naps','companion','adaptive','wingMotion','quotaLook'];
+const rhythms={calm:[3,1.5,45],lively:[2,1,20],quiet:[5,2,90]};
+export const timingKeys=['typingDelay','returnDelay','interactionGap'];
+export function timing(raw={}){
+  const rhythm=validOption('rhythm',raw.rhythm)?raw.rhythm:'auto';
+  const values=rhythm==='custom'?timingKeys.map((k,i)=>validOption(k,raw[k])?raw[k]:rhythms.calm[i])
+    :rhythms[rhythm]??rhythms.calm;
+  return {rhythm,...Object.fromEntries(timingKeys.map((k,i)=>[k,values[i]]))};
+}
 // Keep historical benchmark runs on their original baseline. User launches default to full.
 export function startupMode(saved,args=[],benchmark=false){
   if(args.includes('--full'))return 'full';
@@ -18,6 +26,7 @@ export function idleFlags(value){
 }
 export function features(raw={}){
   const values=Object.fromEntries(toggles.map(k=>[k,raw[k]!==false]));
+  Object.assign(values,timing(raw),{typingGlance:typeof raw.typingGlance==='boolean'?raw.typingGlance:raw.naps!==false});
   return {...values,followStrength:validOption('followStrength',raw.followStrength)?raw.followStrength:1,lens:validOption('lens',raw.lens)?raw.lens:1,saver:raw.saver===true,trim:validOption('trim',raw.trim)?raw.trim:3,frameLimit:raw.frameLimit===50?50:60};
 }
 export function restoredSettings(s){
@@ -33,6 +42,11 @@ export function panelState(s,{music,loading,astra,updateStatus}){
     whole:s.zoom===1,zoom:s.zoom??(astra?0:1),music,loading,astra};
 }
 export function validOption(key,value){
+  if(key==='typingGlance')return typeof value==='boolean';
+  if(key==='rhythm')return ['auto','custom','lively','calm','quiet'].includes(value);
+  if(key==='typingDelay')return Number.isFinite(value)&&value>=1.5&&value<=6;
+  if(key==='returnDelay')return Number.isFinite(value)&&value>=.7&&value<=3;
+  if(key==='interactionGap')return Number.isInteger(value)&&value>=10&&value<=120;
   if(key==='zoom')return [0,1,1.94,2.25,2.6].includes(value);
   if(key==='bubbleFit')return ['balanced','equal','manual'].includes(value);
   if(key==='frameLimit')return value===50||value===60;

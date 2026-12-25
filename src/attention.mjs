@@ -5,7 +5,9 @@ const follow=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
 export function createAttention(random=Math.random){
   let last=0,prevX=0,prevY=0,eyeX=0,eyeY=0,leanX=0,leanY=0,tilt=0;
   let future=0,begin=-Infinity,span=0,side=0,blink=false,beat=0;
-  return function focus(action,{now,dt,state,gesture,age,starAge=Infinity,direction=0,scripted=false,glances=true,strength=1,acting=false,bodyWeight=1}){
+  let previousInterval;
+  return function focus(action,{now,dt,state,gesture,age,starAge=Infinity,direction=0,scripted=false,glances=true,strength=1,acting=false,bodyWeight=1,interval}){
+    if(previousInterval!==interval){previousInterval=interval;future=0;}
     const p=action.pose;
     let x=action.gazeX,y=action.gaze;
     const touching=gesture&&age<gestureDuration(gesture);
@@ -20,12 +22,12 @@ export function createAttention(random=Math.random){
       const relaxed=ease((now-last-1650)/2200);
       x*=1-.84*relaxed;y*=1-.84*relaxed;
       if(!glances){future=0;begin=-Infinity;}
-      if(glances&&!future)future=now+4800+random()*6800;
+      if(glances&&!future)future=now+(interval?interval*(1000+random()*450):4800+random()*6800);
       if(glances&&now>future){
         begin=now;span=940+random()*1260;
         side=(random()<.5?-1:1)*(.26+random()*.28);
         blink=random()<.32;beat=220+random()*100;
-        future=begin+span+5300+random()*9800;
+        future=begin+span+(interval?interval*(1000+random()*450):5300+random()*9800);
       }
       const t=now-begin;
       if(t<span){

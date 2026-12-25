@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {animate} from '../src/motion.mjs';
+import {expression} from '../src/expressions.mjs';
+import {createActing} from '../src/behavior.mjs';
+import {createWinkLids} from '../src/character.mjs';
+
+function frame(resolve,now,action,multiplier=1){
+  const p=action.pose;
+  const solved=Object.freeze({...p,ParamEyeLOpen:(p.ParamEyeLOpen??1)*multiplier,
+    ParamEyeROpen:(p.ParamEyeROpen??1)*multiplier});
+  const result=resolve(solved,action,now);
+  assert.equal(result.ParamAngleZ,p.ParamAngleZ);
+  assert.equal(result.ParamMouthForm,p.ParamMouthForm);
+  return [result.ParamEyeLOpen,result.ParamEyeROpen];
+}
+const tap=(gesture,age)=>animate({gesture,age},{astra:true});
+const idle={pose:{}};
+
+test('both manual winks and playful replies keep the opposite lid open through a solver blink',()=>{
+  for(const gesture of ['winkLeft','winkRight','tease']){
+    for(const fps of [60,20,8]){
+      const resolve=createWinkLids(),dt=1000/fps;
+      const start=gesture==='tease'?290:0;
+      const closed=gesture==='winkRight'?0:1;
+      const values=[];
+      frame(resolve,start-dt,idle);
+      for(let t=0;t<920;t+=dt){
+        const action=tap(gesture==='tease'?null:gesture,t);
+        if(gesture==='tease')expression(action,gesture,start+t);
+        const pair=frame(resolve,start+t,action,0);
+        assert.equal(pair[1-closed],1);
+        values.push(pair[closed]);
+      }
+      assert.equal(values[0],1);
+      assert.equal(values.at(-1),1);
+      assert(values.includes(0));
+      for(let i=1;i<values.length;i++){
+        const change=values[i]-values[i-1];
+        assert(Math.abs(change)<=Math.min(.4,dt/100)+1e-8);
+        assert(i*dt<=460?change<=0:change>=0);
+      }
+    }
+  }
+});
+
+test('the tail of an overlapping blink stays hidden, the next normal blink plays unmodified',()=>{
+  const resolve=createWinkLids();
+  frame(resolve,850,tap('winkLeft',850),.17);
+  assert.deepEqual(frame(resolve,930,idle,.2),[1,1]);
+  assert.deepEqual(frame(resolve,970,idle),[1,1]);
+  for(const [i,v] of [1,.76,.22,0,.06,.4,.84,1].entries())
+    assert.deepEqual(frame(resolve,1250+i*17,idle,v),[v,v]);
+  frame(resolve,1500,tap('winkLeft',60),0);
+  assert.deepEqual(frame(resolve,4500,idle,.5),[.5,.5]);
+});
+
+test('an eye already closed by the solver does not bounce open before the wink',()=>{
+  const resolve=createWinkLids();
+  frame(resolve,-16,idle,0);
+  let other=0;
+  for(let t=0;t<=240;t+=16){
+    const [l,r]=frame(resolve,t,tap('winkRight',t),Math.min(1,t/140));
+    assert.equal(l,0);
+    assert(r>=other&&r-other<=.161);
+    other=r;
+  }
+  assert.equal(other,1);
+});
+
+test('a rapid repeat holds the same lid shut and a side change never closes both eyes',()=>{
+  for(const next of ['winkLeft','winkRight']){
+    const resolve=createWinkLids(),acting=createActing();
+    const first=tap('winkLeft',300);
+    acting.mix(first.pose,300);
+    frame(resolve,300,first);
+    acting.interrupt(310);
+    for(let t=0;t<=260;t+=10){
+      const a=tap(next,t);
+      acting.mix(a.pose,t+310);
+      const pair=frame(resolve,t+310,a,0);
+      if(next==='winkLeft')assert.deepEqual(pair,[1,0]);
+      else{
+        assert(pair[0]+pair[1]>=1-1e-9);
+        if(t>=190)assert.deepEqual(pair,[0,1]);
+      }
+    }
+  }
+});

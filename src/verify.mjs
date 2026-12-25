@@ -233,6 +233,16 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
     assert.equal(await ui("document.getElementById('extra').open"),false);
     await ui("document.querySelector('#extra summary').click()");
     assert.equal(await ui("document.getElementById('extra').open"),true);
+    await toggle('typingGlance');await toggle('typingGlance');
+    for(const [name,expected] of [['lively',[2,1,20]],['quiet',[5,2,90]],['calm',[3,1.5,45]],['auto',[3,1.5,45]]]){
+      await ui("window.settings.set('rhythm','"+name+"')");
+      const v=await read();
+      assert.deepEqual([v.typingDelay,v.returnDelay,v.interactionGap],expected);
+    }
+    const manual=await ui("window.settings.set('returnDelay',1.7)");
+    assert.equal(manual.rhythm,'custom');assert.equal(manual.returnDelay,1.7);
+    await ui("window.settings.set('rhythm','auto')");
+    log.panel.typing=true;
     for(const k of ['followMouse','glances','rub','touch','stars','companion','quotaLook','wingMotion','naps','signals','followHost','reactions']){
       await toggle(k);await toggle(k);
     }
@@ -288,15 +298,15 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
           values:Array.from(el.querySelectorAll('.row-left'),e=>e.innerText)};
       })()`);
     }
-    const checkQuota=q=>{
+    const checkQuota=(q,scale=.65)=>{
       assert(q.quota&&!q.dialogue,'quota must be visible');
       assert.deepEqual(q.values,['68%','84%']);
-      assert(Math.abs(q.width-262*.65)<1,'expected the 65% bubble');
+      assert(Math.abs(q.width-262*scale)<1,'unexpected bubble scale');
     };
     scene.characterClick();
     await waitFor(()=>card());
     log.bubble=await bubble();
-    checkQuota(log.bubble);
+    checkQuota(log.bubble,.6);
     assert.equal(await surface("document.querySelectorAll('#card [title], #card[title]').length"),0);
     await capture(win.webContents,'bubble');
     if(log.info.hasClicks){
@@ -341,12 +351,12 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
       log.panel.scales.push(actual);
       assert.deepEqual(actual,[scale,bubbleScale,bubbleFit]);
     }
-    await checkScale(.85,.65,'balanced');
+    await checkScale(.8,.6,'balanced');
     await ui("window.settings.preview('scale',1.2)");
     await waitFor(()=>card()&&Math.abs(card().width-262*.9)<1);
     assert.equal(await surface("document.getElementById('headline').textContent"),'大小预览');
     assert(scene.collapsed);
-    await checkScale(.85,.65,'balanced');
+    await checkScale(.8,.6,'balanced');
     await waitFor(()=>!card());
     assert.equal((await read()).trim,3);
     assert.equal((await read()).frameLimit,60);
@@ -619,16 +629,35 @@ export function harness({app,win,send,dir,mode,measure,mask,scene,hit,desktop,pa
         }
       }
       send('cursor',{x:0,y:0,inside:false});
+      if(info.astra){
+        send('typing',{phase:'peek',side:1});await snap('typepeek',620);
+        send('typing',{phase:'return',side:1});await snap('typereturn',720);
+        const {typepeek:peek,typereturn:back}=log.shots;
+        assert(peek.eye>.32&&peek.eyeY<-.18&&peek.y<-.8,'missing typing glance');
+        assert(Math.abs(back.eye)<.15&&back.eyeY>.025&&back.smile>.13,'missing return to viewer');
+        send('typing',{phase:'cancel'});
+      }
       send('state','thinking');await snap('thinking');
       send('state','done');await snap('done');
       assert(log.shots.thinking.y<0&&log.shots.done.y>0&&log.shots.done.smile>.3);
       if(info.astra)assert(log.shots.done.y<8.2);
       send('state','idle');
-      for(const g of ['pat','cheek','wave','winkLeft','winkRight','rub']){send('gesture',g);await snap(g.toLowerCase());}
+      for(const g of ['pat','cheek','wave','winkLeft','winkRight','rub']){
+        send('gesture',g);
+        if(g.startsWith('wink')){
+          // Sample the squeeze and the release, not just a late still.
+          await snap(g.toLowerCase(),330);
+          await snap(g.toLowerCase()+'open',510);
+        }else await snap(g.toLowerCase());
+      }
       send('stars',1);await snap('stars');
       if(info.astra){
         assert(log.shots.stars.star>.8);
         assert(log.shots.winkleft.rightLid<.3&&log.shots.winkright.lid<.3);
+        assert(log.shots.winkleft.lid>.9&&log.shots.winkright.rightLid>.9);
+        for(const id of ['winkleftopen','winkrightopen']){
+          assert(Math.min(log.shots[id].lid,log.shots[id].rightLid)>.9);
+        }
       }
       assert(log.shots.pat.lid<.3);
       const getStyle=koffi.load('user32.dll').func('long __stdcall GetWindowLongW(intptr_t hwnd, int id)');

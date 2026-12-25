@@ -5,7 +5,7 @@ import { widgetMenu } from '../src/menu.mjs';
 function fixture({ s, ...overrides } = {}) {
   const calls = [];
   const menu = widgetMenu({
-    s: Object.freeze({ scale: .85, bubbleScale: .65, bubbleFit: 'balanced', frameLimit: 60, followHost: true,
+    s: Object.freeze({ scale: .8, bubbleScale: .6, bubbleFit: 'balanced', frameLimit: 60, followHost: true,
       mode: 'full', soundOn: true, autoQuoteIntervalSeconds: 60, followMouse: true, ...s }),
     who: '演示角色', credit: '测试署名', manualHide: false,
     scene: { collapsed: true, mode: 'quota' }, view: { wide: false, zoom: 2.25 },
@@ -36,10 +36,10 @@ test('quota, refresh and quote stay first, with collapse available only on the o
   }
 });
 
-test('the shared size presets mark only the recommended 85% character and 65% bubble', () => {
+test('the shared size presets mark only the recommended 80% character and 60% bubble', () => {
   const { find, calls } = fixture();
   for (const [label, key, recommended] of [
-    ['人物大小', 'scale', '85% · 默认'], ['气泡大小', 'bubbleScale', '65% · 默认'],
+    ['人物大小', 'scale', '80% · 默认'], ['气泡大小', 'bubbleScale', '60% · 默认'],
   ]) {
     const { submenu } = find('外观设置', label);
     assert.deepEqual(submenu.filter(x => x.checked).map(x => x.label), [recommended]);
@@ -59,7 +59,7 @@ test('bubble fitting selects exactly one of recommended, equal or manual', () =>
     const { submenu } = find('外观设置', '气泡缩放方式');
     assert.ok(submenu.every(item => item.type === 'radio'));
     assert.deepEqual(submenu.map(item => item.checked), modes.map(value => value === bubbleFit));
-    assert.match(submenu[0].label, /85%.*65%/);
+    assert.match(submenu[0].label, /80%.*60%/);
     assert.match(submenu[1].label, /1:1/);
     for (const item of submenu) item.click();
     assert.deepEqual(calls, modes.map(value => ['set', { key: 'bubbleFit', value }]));

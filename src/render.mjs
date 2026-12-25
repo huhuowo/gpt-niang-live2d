@@ -4,11 +4,11 @@ const {createPlayer,parseRigManifest,Live2DWebGLRenderer,createDefaultParams,cre
 import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
 import {animate,astraTextureLimits,budgets,resolution} from './motion.mjs';
-import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,winkLids} from './character.mjs';
+import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,createWinkLids} from './character.mjs';
 import {arrivalGaze,createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
-import {createVisit,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
+import {createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention} from './attention.mjs';
 import {adaptRig,desktopMesh} from './legacy.mjs';
 
@@ -16,6 +16,7 @@ export function mountPlayer(stage,send,data){
 const attention=createAttention(),wings=createWings();
 const acting=createActing(),pursue=createPursuit(),sway=createSway(),origin={x:0,y:0};
 const clock=createScheduler(),visit=createVisit(),companion=createCompanionship();
+const typing=createTypingLook();
 let disposed=false,features,expressUntil=-Infinity,cardLook=null,quotaAt=-Infinity,doze=0;
 let startedWork=null,stretch=false,turnAt=-Infinity,lastBurst=-Infinity,invite=null;
 let contour,maskDrift,profile,saver=false,intervals=[],lastFrame=0,starAt=-Infinity,wingAt=-Infinity,direction=0;
@@ -29,6 +30,7 @@ const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
 let eyeIntent,drawnPose,stateFrame=0,motionMs=0;
+const resolveLids=createWinkLids();
 class SourceRenderer extends Live2DWebGLRenderer{
   shutLineY(left,x,open){
     const nativeY=super.shutLineY(left,x,open);
@@ -47,7 +49,7 @@ class SourceRenderer extends Live2DWebGLRenderer{
     // original camera in the player and apply the crop to the viewport only.
     const view=trimmedView(profile.view,height/width);
     if(data.detail)stageStart=performance.now();
-    const pose=profile.actions.astra?winkLids(params,eyeIntent):params;
+    const pose=profile.actions.astra?resolveLids(params,eyeIntent,opts.timeSec*1000):params;
     drawnPose=pose;
     super.render(pose,{...opts,...view},{width,height});
     if(data.detail)paintTime=performance.now()-stageStart;
@@ -205,15 +207,18 @@ function draw(){
   }
   pulse*=Math.exp(-dt*9);
   if(profile.actions.astra){
+    if(state!=='idle'||!features.companion||!features.typingGlance||gesture||reaction||cardLook||
+       invite||now-starAt<2100||cursor.blocked||cursor.head)typing.event('cancel');
+    const reading=typing.apply(action,now);
     attention(action,{now,dt,state,gesture,age:now-gestureAt,starAge:now-starAt,direction,
-      scripted:bench,glances:features.glances,strength:features.followStrength,
-      acting:!!reaction||checking,bodyWeight:!features.companion||checking||reaction?1:visit.value(now,dt)});
+      scripted:bench,glances:features.glances,strength:features.followStrength,interval:features.interactionGap,
+      acting:!!reaction||checking||reading,bodyWeight:!features.companion||checking||reaction||reading?1:visit.value(now,dt)});
     if(sleeping)drowsy(action,elapsed);
     else if(state==='idle'&&!gesture&&!checking&&!reaction)sway.apply(action.pose,now,dt,features.followStrength);
     if(stretch&&state==='done')action.pose.ParamBodyPosY=.23*Math.sin(Math.PI*Math.min(1,elapsed/2200))**2;
     if(features.companion||invite){
       const context={now,dt,state,gesture,age:now-gestureAt,starAge:now-starAt,
-        acting:!!reaction,cursor,features,scripted:bench&&!data.testVisit,busy:!!cardLook,drowsiness:doze};
+        acting:!!reaction||reading,cursor,features,scripted:bench&&!data.testVisit,busy:!!cardLook,drowsiness:doze};
       const ms=invite?invite(action,context):companion.update(action,context);
       if(!ms)invite=null;
       expressUntil=ms>0?now+ms:-Infinity;
@@ -225,7 +230,7 @@ function draw(){
   player.setCursor(action.x,action.y);
   player.clearParamOverrides();player.setParams(action.pose);
   if(data.detail)meshTime=0;
-  eyeIntent=action.pose;
+  eyeIntent=action;
   player.step(motionDt,now/1000);frames++;
   eyeIntent=null;
   // A blink may have been adjusted after the solver and before drawing.
@@ -323,6 +328,11 @@ function update(kind,value){
     wake(mood?delay+2000:220);
   }
   if(kind==='doze')doze=value;
+  if(kind==='typing'){
+    typing.event(value.phase,now,value.side);
+    wake(value.phase==='peek'?2150:value.phase==='return'?1620:250);
+  }
+  if(kind==='interactionGap')features.interactionGap=value;
   if(kind==='cardLook'){
     if(value?.mode==='quota'&&features.quotaLook&&state==='idle'&&
       (cardLook?.mode!=='quota'||value.revision!==cardLook.revision||(value.low&&!cardLook.low))){
@@ -385,7 +395,7 @@ function update(kind,value){
   if(kind==='run'){
     running=!!value;clearTimeout(timer);stamp=0;epoch++;
     if(!running){
-      cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
+      typing.event('cancel');cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
       acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
     }
     if(running){clock.reset(performance.now());draw();}

@@ -8,7 +8,7 @@ import {expression,moods} from '../src/expressions.mjs';
 test('quota and quote stay in the visible window after cropping, scaling and edge docking',()=>{
   const frame={left:-1670,right:-200,top:-65,bottom:776};
   for(const side of ['left','right'])for(const wide of [true,false])
-  for(const scale of [.5,.6,.85,.9,1,1.2,1.6,2])for(const trim of [0,3,4,6,30,46,50])
+  for(const scale of [.5,.6,.8,.85,.9,1,1.2,1.6,2])for(const trim of [0,3,4,6,30,46,50])
   for(const bubbleScale of [.6,.65,.9,1,1.3,2])for(const bottom of [-999,0,999]){
     const s={...locationSettings({scale,bubbleScale,anchor:side,side,bottom}),trim,bubbleFit:'manual'};
     assert.equal(resized(s,scale*.75).bubbleScale,bubbleScale);
@@ -22,8 +22,8 @@ test('quota and quote stay in the visible window after cropping, scaling and edg
 });
 test('balanced sizing derives each step from the current character rather than the previous bubble',()=>{
   const fresh=initialSettings({});
-  assert.equal(defaultSize,.85);assert.equal(defaultBubbleSize,.65);
-  assert.equal(fresh.scale,.85);assert.equal(fresh.bubbleScale,.65);assert.equal(fresh.bubbleFit,'balanced');
+  assert.equal(defaultSize,.8);assert.equal(defaultBubbleSize,.6);
+  assert.equal(fresh.scale,.8);assert.equal(fresh.bubbleScale,.6);assert.equal(fresh.bubbleFit,'balanced');
   assert.equal(linkedScale(.85),.65);assert.equal(linkedScale(1.2,'balanced'),.9);
   assert.equal(linkedScale(.5),.5);assert.equal(linkedScale(2),1.55);
   assert.equal(linkedScale(.85,'equal'),.85);assert.equal(linkedScale(.85,'manual'),undefined);
@@ -38,6 +38,12 @@ test('balanced sizing derives each step from the current character rather than t
   assert.equal(sizePreference(fresh,'bubbleScale',.77).bubbleScale,.75);
   assert.equal(sizePreference(fresh,'bubbleScale',2.4).bubbleScale,2);
   assert.equal(sizePreference(fresh,'scale',.23).scale,.5);
+});
+test('previously saved and manual sizes survive the new defaults',()=>{
+  for(const [scale,bubbleScale,bubbleFit] of [[.85,.65,'balanced'],[.85,.65,'manual'],[1.1,.55,'manual'],[1.2,1.2,'equal']]){
+    const saved=initialSettings({sizeVersion:4,scale,bubbleScale,bubbleFit});
+    assert.deepEqual([saved.scale,saved.bubbleScale,saved.bubbleFit],[scale,bubbleScale,bubbleFit]);
+  }
 });
 test('a manual slider edit survives resizing and can switch back to either linked mode',()=>{
   const fresh=initialSettings({});
@@ -58,10 +64,10 @@ test('a manual slider edit survives resizing and can switch back to either linke
 });
 test('balanced and equal wing views reserve space above the head without changing the desktop anchor',()=>{
   const frame={left:24,top:45,right:1464,bottom:945};
-  for(const side of ['left','right'])for(const trim of [0,3,4,6])for(const [scale,bubbleFit] of [[.85,'balanced'],[.9,'equal']]){
+  for(const side of ['left','right'])for(const trim of [0,3,4,6])for(const [scale,bubbleFit] of [[.8,'balanced'],[.85,'balanced'],[.9,'equal']]){
     const s={...initialSettings({scale,bubbleFit}),side,anchor:side,trim};
     const {bounds,geometry:{girl:g,bubble:b}}=locate(s,frame,true);
-    const above=g.y+.06*g.width-178*s.bubbleScale;
+    const above=g.y+.105*g.width-172*s.bubbleScale;
     assert(above>=0);assert(!b.below);assert.equal(b.scale,s.bubbleScale);
     assert(Math.abs(b.y-above)<1e-6);
     assert(bounds.height>Math.round(378*scale));
@@ -69,6 +75,25 @@ test('balanced and equal wing views reserve space above the head without changin
     const edge=side==='left'?x-frame.left:frame.right-x-g.width;
     assert(Math.abs(edge-14*scale)<1);
     assert(Math.abs(frame.bottom-y-g.height-14*scale)<1);
+  }
+});
+test('default card sits closer to the portrait with separate, hittable tail beads on either side',()=>{
+  const frame={left:0,top:0,right:1366,bottom:768};
+  for(const side of ['left','right']){
+    const s={...initialSettings({}),anchor:side,side,trim:3};
+    const {geometry:{girl:g,bubble:b}}=locate(s,frame,true);
+    const [near,far]=b.dots;
+    const center=b.x+131*b.scale;
+    assert(Math.abs(center-g.x-.5*g.width)<g.width*.3);
+    assert(b.y+172*b.scale>g.y+.09*g.width);
+    assert(far.cy-far.ry>b.y+172*b.scale);
+    assert(near.cy-near.ry>far.cy+far.ry);
+    assert(Math.hypot(near.cx-far.cx,near.cy-far.cy)<16);
+    for(const dot of b.dots)assert(bubbleHit(b,dot.cx,dot.cy));
+    assert(!bubbleHit(b,near.cx,near.cy-near.ry-1));
+    const top=locate({...s,bottom:999},frame,true).geometry;
+    assert(top.bubble.below&&top.bubble.dots.length===0);
+    assert(top.bubble.y>top.girl.y+.45*top.girl.height);
   }
 });
 test('independent bubble previews and side changes preserve the character under the pointer',()=>{

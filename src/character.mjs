@@ -23,9 +23,37 @@ export function blinkLine(nativeY,lowerY,smile){
   return lowerY+(nativeY-lowerY)*(.04+.96*t*t*(3-2*t));
 }
 
-// The solver multiplies both eyelids by the same automatic blink. Preserve
-// deliberate asymmetry (wink, peek, staggered wake) without pausing its clock.
-// Fade in as the two lids diverge. Never feed these values back into physics.
+// Keep the solver's blink clock running. An explicit wink owns both lids
+// even when they line up (onset, switching sides, reopening). If a blink
+// straddles the end of a wink, discard only the rest of that same blink.
+export function createWinkLids(){
+  let lastL=1,lastR=1,lastAt=-Infinity,masked=false;
+  return (p,action,now)=>{
+    if(!action)return winkLids(p);
+    const {pose,wink}=action;
+    const dt=now-lastAt;
+    if(dt>250||dt<0)masked=false;
+    if(wink||masked){
+      let l=pose.ParamEyeLOpen??1,r=pose.ParamEyeROpen??1;
+      masked=p.ParamEyeLOpen!==l||p.ParamEyeROpen!==r;
+      if(wink&&dt>=0&&dt<=250){
+        // A repeated tap or an already closed eye must not pop back open
+        // during the squeeze. Give the other eye time to reopen naturally.
+        // Even with a stalled frame, show at least two intermediate lids.
+        const step=Math.min(.4,dt/100);
+        l=clamp(l,lastL-step,lastL+(wink.closing&&wink.side==='L'?0:step));
+        r=clamp(r,lastR-step,lastR+(wink.closing&&wink.side==='R'?0:step));
+      }
+      if(l!==p.ParamEyeLOpen||r!==p.ParamEyeROpen)p={...p,ParamEyeLOpen:l,ParamEyeROpen:r};
+      p=winkLids(p);
+    }else p=winkLids(p,pose);
+    lastL=p.ParamEyeLOpen;lastR=p.ParamEyeROpen;lastAt=now;
+    return p;
+  };
+}
+
+// Peeking and a staggered wake fade in as the two lids diverge.
+// Never feed these values back into physics.
 export function winkLids(p,intent){
   const l=intent?.ParamEyeLOpen,r=intent?.ParamEyeROpen;
   if(Number.isFinite(l)&&Number.isFinite(r)&&l!==r&&

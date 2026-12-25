@@ -1,4 +1,5 @@
 import {gestureDuration} from './attention.mjs';
+import {winkPose} from './expressions.mjs';
 // All coordinates in this module are device-independent. Only the drawing buffer uses physical pixels.
 export const budgets = {
   lite: {texture:384, minimum:320, maximum:640, active:60, idle:60, saver:4},
@@ -37,6 +38,7 @@ export function pointAt(px,py,box,portrait){
 }
 export function animate({state='idle',elapsed=0,gesture,age=0,x=0,y=0,pulse=0},actions){
   const pose={};
+  let wink;
   if(state==='thinking'){
     x*=.18;y=actions.lookDown+Math.sin(elapsed*.002)*.065;
     pose.ParamBrowLY=pose.ParamBrowRY=-.22;
@@ -59,10 +61,11 @@ export function animate({state='idle',elapsed=0,gesture,age=0,x=0,y=0,pulse=0},a
       y=.25;
     }else if(gesture==='winkLeft'||gesture==='winkRight'){
       const left=gesture==='winkLeft';
-      const wink=Math.min(1,age/105,Math.max(0,(duration-age-80)/175));
-      pose.ParamEyeROpen=left?1-wink:1;pose.ParamEyeLOpen=left?1:1-wink;
-      pose.ParamEyeRSmile=left?f:0;pose.ParamEyeLSmile=left?0:f;
-      pose.ParamMouthForm=.95*f;pose.ParamMouthOpenY=.19*f;pose.ParamAngleZ=(left?-7:7)*f;
+      pose.ParamEyeROpen=pose.ParamEyeLOpen=1;
+      pose.ParamEyeRSmile=pose.ParamEyeLSmile=0;
+      wink=winkPose(pose,left?'R':'L',age);
+      const ease=f*f*(3-2*f);
+      pose.ParamMouthForm=.95*ease;pose.ParamMouthOpenY=.19*ease;pose.ParamAngleZ=(left?-7:7)*ease;
     }else if(gesture==='cheek'){
       pose.ParamEyeLSmile=pose.ParamEyeRSmile=.7*f;
       pose.ParamMouthForm=.9*f;pose.ParamMouthOpenY=.19*f;
@@ -85,7 +88,7 @@ export function animate({state='idle',elapsed=0,gesture,age=0,x=0,y=0,pulse=0},a
       x*=1-.17*(y/.446)**2;
     }
   }
-  return {x,y,gazeX,gaze,pose};
+  return {x,y,gazeX,gaze,pose,wink};
 }
 export function opaque(mask,u,v){
   if(!mask||u<0||u>=1||v<0||v>=1)return false;

@@ -38,6 +38,91 @@ export function lowQuota(status,now){
 }
 const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
 const pulse=(t,a,b,c)=>ease(t/a)*ease((c-t)/(c-b));
+
+// The main process receives activity, never a key code. Keep at most five
+// pairs of completed durations, not an event list, text or wall-clock times.
+export function createTypingActivity(emit,changed=()=>{}){
+  const rounds=[];
+  let start,last,bin,count,waiting,showing=false,returningUntil=0,coolUntil=0;
+  let repeat=0,interval;
+  const bounded=(n,min,max)=>Math.max(min,Math.min(max,n));
+  function delays(s){
+    if(s.rhythm!=='auto'||!rounds.length)return {
+      typingDelay:s.typingDelay,returnDelay:s.returnDelay,interactionGap:s.interactionGap
+    };
+    const mean=key=>rounds.reduce((sum,p)=>sum+p[key],0)/rounds.length;
+    const duration=mean('duration'),pause=mean('pause');
+    return {typingDelay:bounded(Math.round(duration/200)/10,2,5),
+      returnDelay:bounded(Math.round(pause/200)/10,1,2),
+      interactionGap:bounded(Math.round((duration+pause)/200),20,90)};
+  }
+  function clear(){
+    if(showing||returningUntil)emit('cancel');
+    showing=false;returningUntil=0;
+    waiting=start=last=interval=undefined;repeat=0;
+  }
+  function finish(now,s){
+    if(now>=returningUntil)returningUntil=0;
+    if(last===undefined||now-last<delays(s).returnDelay*1000)return;
+    if(showing){
+      if(now-last<delays(s).returnDelay*1000+500){emit('return');returningUntil=now+1600;}
+      else emit('cancel');
+      showing=false;
+    }
+    waiting=s.rhythm==='auto'&&count>=5&&last-start>=1000&&repeat<10?
+      {duration:Math.min(30000,last-start),end:last}:undefined;
+    last=start=interval=undefined;repeat=0;
+  }
+  function activity(now,s){
+    finish(now,s);
+    if(returningUntil){emit('cancel');returningUntil=0;}
+    if(start===undefined){
+      if(waiting&&now-waiting.end<=15000){
+        rounds.push({duration:waiting.duration,pause:now-waiting.end});
+        if(rounds.length>5)rounds.shift();
+        changed(delays(s).interactionGap);
+      }
+      waiting=undefined;start=bin=last=now;count=1;
+      return;
+    }
+    // Reject a regular OS key-repeat stream. Input events include releases,
+    // so several messages in a single 120 ms span only count as one sample.
+    const delta=now-last;
+    repeat=delta>0&&delta<=100&&Math.abs(delta-interval)<=5?repeat+1:0;
+    interval=delta;last=now;
+    if(now-bin<120)return;
+    bin=now;count++;
+    const {typingDelay,interactionGap}=delays(s);
+    if(!showing&&now>=coolUntil&&count>=5&&repeat<10&&now-start>=typingDelay*1000){
+      showing=true;coolUntil=now+interactionGap*1000;emit('peek');
+    }
+  }
+  return {activity,finish,clear,delays,get active(){return showing||!!returningUntil;},
+    get pending(){return start!==undefined||!!waiting||!!returningUntil;},
+    reset(){clear();rounds.length=0;coolUntil=0;}};
+}
+
+// Gaze is applied before the usual eye and head filters, so the eyes lead.
+export function createTypingLook(){
+  let start=-Infinity,back=Infinity,side=1;
+  function event(phase,now,direction){
+    if(phase==='peek'){start=now;back=Infinity;side=direction;}
+    else if(phase==='return'&&Number.isFinite(start))back=now;
+    else start=-Infinity;
+  }
+  function apply(action,now){
+    if(!Number.isFinite(start))return false;
+    const age=now-start,t=now-back;
+    if(t>=1600){start=-Infinity;return false;}
+    const weight=ease(age/260)*ease((1600-t)/600);
+    const reading=(1-ease(t/360))*(1-.44*ease((age-1050)/1050));
+    action.gazeX+=(side*.67*reading-action.gazeX)*weight;
+    action.gaze+=(.15-.71*reading-action.gaze)*weight;
+    action.pose.ParamMouthForm=.31*pulse(t-140,265,750,1320);
+    return true;
+  }
+  return {event,apply};
+}
 export function watchCard(action,geometry,age,low){
   const f=pulse(age,270,1250,1950);
   if(!f)return;

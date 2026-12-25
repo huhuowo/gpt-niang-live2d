@@ -60,10 +60,10 @@ export function widgetMenu({
       action('导入角色目录…', 'choose', true),
     ]),
     group('外观设置', [
-      sizeMenu('人物大小', 'scale', .85),
-      sizeMenu('气泡大小', 'bubbleScale', .65),
+      sizeMenu('人物大小', 'scale', .8),
+      sizeMenu('气泡大小', 'bubbleScale', .6),
       group('气泡缩放方式', choices('bubbleFit', [
-        ['推荐比例 · 随人物缩放（85% → 65%）', 'balanced'],
+        ['推荐比例 · 随人物缩放（80% → 60%）', 'balanced'],
         ['同比例 · 1:1', 'equal'],
         ['独立调整', 'manual'],
       ], s.bubbleFit ?? 'balanced')),

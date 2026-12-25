@@ -72,14 +72,14 @@
           </select>
         </label>
         <label for="scale">
-          <span>人物大小</span><small>推荐 85%</small>
-          <input id="scale" type="range" min="0.5" max="2" step="0.05" value="0.85" aria-label="人物大小">
-          <output id="scaleValue" for="scale">85%</output>
+          <span>人物大小</span><small>推荐 80%</small>
+          <input id="scale" type="range" min="0.5" max="2" step="0.05" value="0.8" aria-label="人物大小">
+          <output id="scaleValue" for="scale">80%</output>
         </label>
         <label for="bubbleScale">
           <span>气泡大小</span><small id="sizeHint">跟随人物</small>
-          <input id="bubbleScale" type="range" min="0.5" max="2" step="0.05" value="0.65" aria-label="气泡大小">
-          <output id="bubbleScaleValue" for="bubbleScale">65%</output>
+          <input id="bubbleScale" type="range" min="0.5" max="2" step="0.05" value="0.6" aria-label="气泡大小">
+          <output id="bubbleScaleValue" for="bubbleScale">60%</output>
         </label>
         <label for="bubbleFit"><span>气泡缩放</span>
           <select id="bubbleFit" aria-label="气泡缩放">
@@ -117,6 +117,17 @@
         <details id="extra">
           <summary>更多互动</summary>
         <label><span>陪伴动作</span><small>靠近时回应，偶尔悄悄打招呼</small><input id="companion" type="checkbox" role="switch" aria-label="陪伴动作"></label>
+        <label><span>打字偷看</span><small>仅 Codex 前台，感知按键节奏，不读内容</small><input id="typingGlance" type="checkbox" role="switch" aria-label="打字偷看"></label>
+        <label><span>互动频率</span><small id="rhythmHint">最近五轮均值，退出清空</small>
+          <select id="rhythm" aria-label="互动频率">
+            <option value="auto">自适应</option><option value="calm">克制</option>
+            <option value="lively">活泼</option><option value="quiet">偶尔</option>
+            <option value="custom">自定义</option>
+          </select>
+        </label>
+        <label for="typingDelay"><span>连续打字后偷看</span><input id="typingDelay" type="range" min="1.5" max="6" step=".1"><output id="typingDelayValue" for="typingDelay"></output></label>
+        <label for="returnDelay"><span>停下后看你</span><input id="returnDelay" type="range" min=".7" max="3" step=".1"><output id="returnDelayValue" for="returnDelay"></output></label>
+        <label for="interactionGap"><span>主动互动间隔</span><input id="interactionGap" type="range" min="10" max="120" step="1"><output id="interactionGapValue" for="interactionGap"></output></label>
         <label><span>翅膀动作</span><small id="wingMotionHint">仅完整双翼取景可用</small><input id="wingMotion" type="checkbox" role="switch" aria-label="翅膀动作" aria-describedby="wingMotionHint"></label>
         <label><span>看向额度气泡</span><input id="quotaLook" type="checkbox" role="switch" aria-label="看向额度"></label>
         <label><span>星星眼</span><small>在她附近快速晃动鼠标或画圈</small><input id="stars" type="checkbox" role="switch" aria-label="星星眼"></label>

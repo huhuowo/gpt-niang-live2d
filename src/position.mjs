@@ -1,12 +1,12 @@
 import {layout,placement,dragPlacement,snapPlacement,clamp} from '../lib/src/core/layout.mjs';
-import {bubbleBox} from './bubble-layout.mjs';
+import {bubbleBox,bubbleTop} from './bubble-layout.mjs';
 const step=value=>clamp(Math.round(value*20)/20,.5,2);
 const fits=['balanced','equal','manual'];
 export function linkedScale(scale,bubbleFit='balanced'){
   if(bubbleFit==='manual')return undefined;
   return bubbleFit==='equal'?clamp(scale,.5,2):step(scale*13/17);
 }
-export const defaultSize=.85;
+export const defaultSize=.8;
 export const defaultBubbleSize=linkedScale(defaultSize);
 const defaults={side:'left',left:0,right:0,bottom:0,anchor:'left',scale:defaultSize,bubbleScale:defaultBubbleSize,followHost:true};
 export function locationSettings(raw={}){
@@ -73,10 +73,9 @@ function characterLayout(s,frame,wide){
 }
 export function locate(s,frame,wide=false){
   const {bounds,girl,trim}=characterLayout(s,frame,wide);
-  // Match bubbleBox's 262 x 172 outline and 6-unit gap. Reserve for the
-  // untrimmed canvas so the window's origin stays fixed during crop previews.
+  // Reserve for the untrimmed canvas so crop previews keep the window still.
   const scale=s.bubbleScale;
-  const above=girl.y-trim+girl.width*.06-(172+6)*scale;
+  const above=bubbleTop(girl,scale,wide)-trim;
   const up=Math.max(0,Math.ceil(-above));
   const across=Math.max(0,Math.ceil(262*scale)-bounds.width);
   const left=s.side==='right'?across:0;
@@ -86,7 +85,7 @@ export function locate(s,frame,wide=false){
   }
   bounds.x-=left;bounds.width+=across;girl.x+=left;
   bounds.y-=up;bounds.height+=up;girl.y+=up;
-  return {bounds,geometry:{girl,bubble:bubbleBox(girl,bounds,frame,s.side,scale)}};
+  return {bounds,geometry:{girl,bubble:bubbleBox(girl,bounds,frame,s.side,scale,wide)}};
 }
 export function drag(s,frame,start,dx,dy,wide=false){
   const {geometry:{girl}}=locate(s,frame,wide);

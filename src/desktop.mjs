@@ -68,6 +68,21 @@ function nativeWindows() {
     return null; // a changing or invalid chain, retry next poll
   }
   return {
+    track(self,host,r){
+      const display=Number(monitor(host,0));
+      if(!display||Number(monitor(self,0))!==display||!rect(self,frame))return null;
+      const dx=frame.readInt32LE(0)-r.x,dy=frame.readInt32LE(4)-r.y;
+      return next=>{
+        // Preserve the measured physical offset during a pure translation.
+        // Resizing or crossing a display goes through the regular DIP layout.
+        if(r.width!==next.width||r.height!==next.height||
+          Number(monitor(host,0))!==display||Number(monitor(self,0))!==display)return false;
+        const x=next.x+dx,y=next.y+dy;
+        if(!rect(self,frame))return false;
+        if(frame.readInt32LE(0)===x&&frame.readInt32LE(4)===y)return true;
+        return !!place(self,0,x,y,0,0,0x215); // NOSIZE | NOZORDER | NOACTIVATE | NOOWNERZORDER
+      };
+    },
     align(self, host) {
       // Change only our own Z position, never activate, move or resize a window.
       const after = h => place(self, h, 0, 0, 0, 0, 0x213);
@@ -270,6 +285,75 @@ function widgetHandle(widget) {
   return handle.length === 8 ? Number(handle.readBigUInt64LE()) : handle.readUInt32LE();
 }
 
+// A child HWND is translated by the compositor as part of the host, without
+// waiting for a JavaScript timer. Never change the host's styles or position.
+export function createWindowLink(){
+  const user=koffi.load('user32.dll');
+  const parent=user.func('intptr_t __stdcall GetAncestor(intptr_t h, uint32_t flags)');
+  const setParent=user.func('intptr_t __stdcall SetParent(intptr_t child, intptr_t parent)');
+  const get=user.func('int32_t __stdcall GetWindowLongW(intptr_t h, int field)');
+  const set=user.func('int32_t __stdcall SetWindowLongW(intptr_t h, int field, int32_t value)');
+  const place=user.func('int __stdcall SetWindowPos(intptr_t h, intptr_t after, int x, int y, int w, int hgt, uint32_t flags)');
+  const rect=user.func('int __stdcall GetWindowRect(intptr_t h, void *rect)');
+  const client=user.func('int __stdcall ScreenToClient(intptr_t h, void *pt)');
+  const context=user.func('intptr_t __stdcall GetWindowDpiAwarenessContext(intptr_t hwnd)');
+  const threadContext=user.func('intptr_t __stdcall SetThreadDpiAwarenessContext(intptr_t context)');
+  const equal=user.func('int __stdcall AreDpiAwarenessContextsEqual(intptr_t first,intptr_t second)');
+  const hung=user.func('int __stdcall IsHungAppWindow(intptr_t h)');
+  const point=Buffer.alloc(16);
+  let self=0,host=0,original=0,layout=null;
+  const child=0x40000000,popup=0x80000000,siblings=0x04000000;
+  function detach(){
+    if(!host)return true;
+    if(Number(parent(self,1))===host){
+      setParent(self,0);
+      if(Number(parent(self,1))===host)return false;
+    }
+    set(self,-16,(get(self,-16)&~(child|popup|siblings))|original);
+    place(self,0,0,0,0,0,0x237);
+    host=self=0;layout=null;
+    return true;
+  }
+  function resize({x,y,width,height},r){
+    layout=r;
+    point.writeInt32LE(x);point.writeInt32LE(y,4);
+    return !!host&&!!client(host,point)&&
+      !!place(self,0,point.readInt32LE(),point.readInt32LE(4),width,height,0x210);
+  }
+  function attach(widget,handle){
+    if(handle===host&&host&&Number(parent(self,1))===host)return true;
+    if(!detach()||!handle||hung(handle))return false;
+    const w=widgetHandle(widget);
+    if(!w||w===handle||!equal(context(w),context(handle))||!rect(w,point))return false;
+    const x=point.readInt32LE(),y=point.readInt32LE(4);
+    const bounds={x,y,width:point.readInt32LE(8)-x,height:point.readInt32LE(12)-y};
+    const style=get(w,-16);
+    original=style&(child|popup|siblings);
+    self=w;host=handle;
+    set(w,-16,(style&~popup)|child|siblings);
+    if(get(w,-16)&child)setParent(w,handle);
+    if(Number(parent(w,1))!==handle||!resize(bounds)){detach();return false;}
+    return true;
+  }
+  function create(handle,make){
+    // Limit any DPI change to construction of our own HWND. Never let
+    // SetParent force a cross-process change in DPI awareness.
+    // With no host yet (including after its last window closes), match the
+    // per-monitor v2 context of current Store Codex when the OS supports it.
+    const ctx=handle?context(handle):-4;
+    const previous=ctx&&(equal(ctx,-4)||equal(ctx,-3))&&threadContext(ctx);
+    try{return make();}
+    finally{if(previous)threadContext(previous);}
+  }
+  function bounds(){
+    if(!host||!rect(self,point))return null;
+    const x=point.readInt32LE(),y=point.readInt32LE(4);
+    return {x,y,width:point.readInt32LE(8)-x,height:point.readInt32LE(12)-y};
+  }
+  return {attach,detach,resize,create,bounds,get host(){return host;},invalidate(){layout=null;},
+    sameSize:r=>!!layout&&layout.width===r.width&&layout.height===r.height};
+}
+
 export function createDesktop({ win, com, now = () => performance.now() } = {}) {
   let disposed = false, enabled = false, find = null;
   let checkedPid = 0, codex = false, recheck = -Infinity;
@@ -281,6 +365,15 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
   }
   return {
     windowExists(handle) { return !!(handle && !disposed && win?.pid(handle)); },
+    foregroundIs(handle) { return !!(handle && !disposed && win?.foreground() === handle); },
+    trackWidget(widget,host,r){
+      return !disposed&&host&&r?win.track(widgetHandle(widget),host,r):null;
+    },
+    trackedBounds(handle) {
+      if (!handle || disposed || !win || !win.visible(handle)) return null;
+      const r = win.bounds(handle);
+      return r && r.width >= 320 && r.height >= 240 ? r : null;
+    },
     alignHost(widget, host) {
       if (disposed || !host || !win || !widget || widget.isDestroyed()) return;
       const self = widgetHandle(widget);

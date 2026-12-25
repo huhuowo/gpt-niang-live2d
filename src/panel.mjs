@@ -1,5 +1,5 @@
 import { budgets } from './motion.mjs';
-import { validOption,wingRoom } from './settings.mjs';
+import { validOption,wingRoom,timingKeys } from './settings.mjs';
 
 import {linkedScale} from './position.mjs';
 const api = window.settings;
@@ -23,7 +23,7 @@ function stats({ fps, low, cpu, memory, visible, adapter, reason } = {}) {
 
 function percentLabel(field) {
   const value = field.id !== 'trim' ? Math.round(field.valueAsNumber * 100) : field.valueAsNumber;
-  const text = value + '%';
+  const text = timingKeys.includes(field.id) ? field.valueAsNumber+' 秒' : value + '%';
   $(field.id + 'Value').textContent = text;
   field.setAttribute('aria-valuetext', text);
 }
@@ -61,6 +61,10 @@ function paint() {
     $('zoomWide').disabled = $('zoomWide').hidden = !state.astra;
     for (const id of ['companion', 'quotaLook', 'reactions', 'glances', 'naps']) $(id).disabled = !state.astra;
     $('followStrength').disabled = !state.astra || !state.followMouse;
+    $('typingGlance').disabled=!state.astra||!state.companion;
+    $('rhythm').disabled=!state.astra;
+    $('rhythmHint').textContent=state.rhythm==='auto'?'最近五轮均值，退出清空':'拖动滑块可自定义';
+    for(const k of timingKeys)$(k).disabled=!state.astra||(k!=='interactionGap'&&(!state.companion||!state.typingGlance));
     cameraHints();
     $('idleHint').textContent = state.idleMode === 'saver' ? budgets[state.mode].saver + ' FPS'
       : state.idleMode === 'constant' ? state.frameLimit + ' FPS' : '30 → 20 FPS';
@@ -130,7 +134,7 @@ for (const field of fields) {
       $('sizeHint').textContent='独立调整';
     }
     if (field.id === 'trim' || field.id === 'lens') cameraHints();
-    if(field.id!=='followStrength')api.preview(field.id,field.valueAsNumber);
+    if(field.id!=='followStrength'&&!timingKeys.includes(field.id))api.preview(field.id,field.valueAsNumber);
   });
   field.addEventListener('change', () => request(field));
 }

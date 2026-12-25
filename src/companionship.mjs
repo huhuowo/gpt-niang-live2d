@@ -297,7 +297,7 @@ export function createCompanionship(random = Math.random) {
       return 0;
     }
     // Offer one look, once. Only a new interaction may re-arm it.
-    if (nextInvite === null) nextInvite = now + 48000 + random() * 48000;
+    if (nextInvite === null) nextInvite = now + (features.interactionGap ?? 48) * 1000 * (1 + random());
     if (now >= nextInvite) {
       invitation = now;
       inviteSide = random() < .5 ? -1 : 1;

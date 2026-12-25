@@ -30,12 +30,42 @@ export function createBubble(send){
     const {x,y,scale,flip,below}=box;
     Object.assign(card.style,{left:x+'px',top:y+'px',transform:'scale('+scale+')'});
     card.classList.toggle('flip',flip);card.classList.toggle('below',below);
+    const stroke=box.dots.length?box.dots[0].ry*2/(3*scale):0;
     for(const [i,d] of box.dots.entries()){
       const el=get(i?'far':'near');
       Object.assign(el.style,{left:(d.cx-d.rx-x)/scale+'px',top:(d.cy-d.ry-y)/scale+'px',
-        width:(2*d.rx/scale)+'px',height:(2*d.ry/scale)+'px'});
+        width:(2*d.rx/scale)+'px',height:(2*d.ry/scale)+'px',borderWidth:stroke+'px'});
     }
     if(mode)send('card',{x,y,width:262*scale,height:172*scale,flip,outline,dots:box.dots});
+  }
+  // The outline is narrower on the first and last lines. Measure actual line
+  // boxes only when changing dialogue, leaving room for the purple stroke.
+  function fitQuote(width,preferred){
+    const rect=card.getBoundingClientRect(),scale=rect.width/262;
+    const cx=rect.left+131*scale,cy=rect.top+83*scale;
+    const lines=document.createRange();
+    lines.selectNodeContents(quote);
+    const fits=size=>{
+      quote.style.fontSize=size+'px';
+      if(quote.scrollHeight>110||quote.scrollWidth>width)return false;
+      for(const r of lines.getClientRects()){
+        if(!r.width)continue;
+        const dx=Math.max(cx-r.left,r.right-cx)/(124*scale);
+        const dy=Math.max(cy-r.top,r.bottom-cy)/(75*scale);
+        if(dx*dx+dy*dy>1)return false;
+      }
+      return true;
+    };
+    if(fits(preferred))return;
+    // Reflow excessive manual line breaks without dropping any words.
+    if(!fits(6))quote.style.whiteSpace='normal';
+    let lo=6,hi=preferred-1;
+    while(lo<hi){
+      const mid=Math.ceil((lo+hi)/2);
+      if(fits(mid))lo=mid;
+      else hi=mid-1;
+    }
+    quote.style.fontSize=lo+'px';
   }
   function paint(data){
     const isQuota=data.mode==='quota';
@@ -48,19 +78,7 @@ export function createBubble(send){
       Object.assign(quote.style,{width:width+'px',whiteSpace:fit?'pre':'pre-line',
         transform:'translate('+((fit?.dx||0)*.87)+'px,'+(fit?.dy||0)+'px)'});
       // Keep the original breaks, with breathing room around short bold lines.
-      const preferred=fit?Math.min(25,Math.round(fit.size*.87)):24;
-      quote.style.fontSize=preferred+'px';
-      if(!fit&&(quote.scrollHeight>110||quote.scrollWidth>width)){
-        // Custom long lines only. The known edition keeps its measured breaks.
-        let lo=6,hi=preferred-1;
-        while(lo<hi){
-          const mid=Math.ceil((lo+hi)/2);
-          quote.style.fontSize=mid+'px';
-          if(quote.scrollHeight<=110&&quote.scrollWidth<=width)lo=mid;
-          else hi=mid-1;
-        }
-        quote.style.fontSize=lo+'px';
-      }
+      fitQuote(width,fit?Math.min(25,Math.round(fit.size*.87)):24);
     }else{
       scene.removeAttribute('style');
       card.setAttribute('aria-label',data.tooltip||data.status||'');

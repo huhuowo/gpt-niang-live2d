@@ -274,11 +274,11 @@ test('full wing tips preserve displayed eye spacing and hit each eye on an off-c
 test('only historical defaults migrate, keeping the original free placement',()=>{
   const previous={scale:.6,bubbleScale:.6,left:312,bottom:-8,side:'left',anchor:'free'};
   const fresh=initialSettings({},()=>locationSettings(previous));
-  assert.equal(fresh.scale,.85);assert.equal(fresh.bubbleScale,.65);assert.equal(fresh.bubbleFit,'balanced');
-  assert.equal(initialSettings(previous).scale,.85);
+  assert.equal(fresh.scale,.8);assert.equal(fresh.bubbleScale,.6);assert.equal(fresh.bubbleFit,'balanced');
+  assert.equal(initialSettings(previous).scale,.8);
   const prior={...previous,scale:1.2,sizeVersion:2};
-  assert.equal(initialSettings(prior).scale,.85);
-  assert.equal(initialSettings(prior).bubbleScale,.65);
+  assert.equal(initialSettings(prior).scale,.8);
+  assert.equal(initialSettings(prior).bubbleScale,.6);
   assert.equal(initialSettings({...prior,scale:.8}).scale,.8);
   assert.equal(initialSettings({...prior,sizeVersion:3}).scale,1.2);
   assert.equal(initialSettings({...previous,sizeVersion:2}).scale,.6);
@@ -287,7 +287,7 @@ test('only historical defaults migrate, keeping the original free placement',()=
   for(const side of ['left','right'])for(const left of [312,312.55]){
     const previousPosition={...v3,side,left,right:0};
     const migrated=initialSettings(previousPosition);
-    assert.equal(migrated.scale,.85);assert.equal(migrated.bubbleScale,.65);
+    assert.equal(migrated.scale,.8);assert.equal(migrated.bubbleScale,.6);
     assert.equal(migrated.anchor,v3.anchor);assert.equal(migrated.side,side);
     const before=wideBox(previousPosition),after=wideBox(migrated);
     assert(Math.abs(after.cx-before.cx)<1);

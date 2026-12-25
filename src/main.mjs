@@ -13,15 +13,15 @@ import {createExcitement} from './excitement.mjs';
 import {createStroke} from './attention.mjs';
 const excitement=createExcitement(),stroke=createStroke();
 let starsUntil=0;
-import {createDesktop,watchKeyboardIdle} from './desktop.mjs';
-import {cue} from './interaction.mjs';
+import {createDesktop,createWindowLink,watchKeyboardIdle} from './desktop.mjs';
+import {cue,createTypingActivity} from './interaction.mjs';
 import {createNap,createReturnGreeting} from './behavior.mjs';
 import {inspectSource,loadPack} from './packs.mjs';
 import {watchSignals} from './signals.mjs';
 import {readQuota,stopQuota} from './usage.mjs';
 import {harness} from './verify.mjs';
 import {startupControl,hostLifetime,userStartup} from './startup.mjs';
-import {features,panelState,wingRoom,startupMode,idleFlags,restoredSettings} from './settings.mjs';
+import {features,panelState,wingRoom,startupMode,idleFlags,restoredSettings,timing,timingKeys} from './settings.mjs';
 import {widgetMenu} from './menu.mjs';
 import {createTrayController} from './tray.mjs';
 import {createPanel} from './panel-host.mjs';
@@ -118,6 +118,8 @@ function retireIfClosed(){
 }
 const warn=message=>dialog.showMessageBox({type:'warning',title:'实时挂件',message});
 const desktop=createDesktop();
+let link=!bench&&process.platform==='win32'?createWindowLink():null;
+let rejectedHost=0;
 let installing;
 let win,test,off,frame,geo,ready=false,draw=false,unload=false,manualHide=false,hostHidden=false,fullscreen=false;
 let ignore=true,press=null,mask=null,card=null,music=false,lastCursor='',lastConfig='',timer,clock,packPending;
@@ -128,7 +130,7 @@ function syncTray(){
 }
 const sampleStatus={ok:true,queryOk:true,observedAt:Date.now(),windows:[{minutes:300,used:32,remaining:68,resetsAt:Date.now()/1e3+5200},{minutes:10080,used:16,remaining:84,resetsAt:Date.now()/1e3+164000}]};
 let adapter='',sampling=false;
-const panel=createPanel({here,adapter:()=>adapter,read:()=>panelState(s,{music,loading,astra:isAstra,updateStatus:updater?.status}),
+const panel=createPanel({here,adapter:()=>adapter,read:()=>({...panelState(s,{music,loading,astra:isAstra,updateStatus:updater?.status}),...typing.delays(s)}),
   hiddenReason:()=>manualHide?'手动暂停':hostHidden?'等待未最小化的 Codex 窗口':fullscreen?'全屏暂隐':'隐藏停绘',
   apply:applySetting,preview:previewSize,visible:()=>ready&&(bench?win.isVisible():draw),request:id=>send('meter',id)});
 const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
@@ -136,7 +138,26 @@ const quotes=quoteBook([!bench&&readLines(join(dataRoot,'quotes.json')),
 const nap=createNap(),greet=createReturnGreeting();
 let lastDoze=0,headEntered=false,quietSince=0;
 let activeHandle=0,lastBounds=null,bootTimer;
+let hostRect=null,movingUntil=-Infinity,translate=null;
 let keyboardOff=null,previewUntil=0;
+let typingHost=0;
+const typing=createTypingActivity(phase=>send('typing',{phase,side:s.side==='left'?1:-1}),
+  gap=>{send('interactionGap',gap);panel.change();});
+function canType(now){
+  if(!s.typingGlance||!s.companion||!isAstra||!ready||!draw||nap.asleep||
+     press||previewUntil||previewSettings||work!=='idle'||!scene.collapsed||
+     headEntered||now<movingUntil||now<starsUntil)return false;
+  const h=s.followHost?activeHandle:desktop.host()?.handle;
+  if(!desktop.foregroundIs(h))return false;
+  if(typingHost!==h){typing.clear();typingHost=h;}
+  return true;
+}
+function keyboardActivity(){
+  const now=performance.now();
+  if(s.naps)activity();
+  if(canType(now))typing.activity(now,s);
+  else typing.clear();
+}
 function activity(){
   const sleeping=nap.asleep;
   nap.activity(performance.now());
@@ -145,9 +166,10 @@ function activity(){
 }
 function configureNap(){
   keyboardOff?.();keyboardOff=null;
+  typing.clear();
   activity();
-  if(!bench&&s.naps&&isAstra&&alive()){
-    try{keyboardOff=watchKeyboardIdle(win,activity);}catch{keyboardOff=null;}
+  if(!bench&&(s.naps||(s.typingGlance&&s.companion))&&isAstra&&alive()){
+    try{keyboardOff=watchKeyboardIdle(win,keyboardActivity);}catch{keyboardOff=null;}
   }
 }
 function snooze(){
@@ -169,20 +191,52 @@ const {scene,refresh,showCard}=createConversation({readQuota,bench,sampleStatus,
 const alive=()=>!unload&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed();
 function send(k,v){if(alive())win.webContents.send('state',k,v);}
 function toFrame(r){return {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};}
+function hostFrame(r){
+  // Both corners must use the same monitor scale, even across a DPI boundary.
+  const {x,y,width,height}=r;
+  hostRect={x,y,width,height};
+  return toFrame(screen.screenToDipRect(null,hostRect));
+}
+function alignLayer(){
+  if(!s.followHost||!activeHandle||link?.host)return;
+  if(link&&activeHandle!==rejectedHost){
+    if(link.attach(win,activeHandle)){
+      translate=null;
+      position();
+      return;
+    }
+    rejectedHost=activeHandle;
+  }
+  desktop.alignHost(win,activeHandle);
+}
+function followMovement(now){
+  // Reuse the pointer timer for a cheap geometry check. Window discovery,
+  // fullscreen detection and idle work stay on the slower clock.
+  if(!s.followHost||!activeHandle||!hostRect||press||!draw)return false;
+  const r=desktop.trackedBounds(activeHandle);
+  if(!r)return false;
+  if(r.x!==hostRect.x||r.y!==hostRect.y||r.width!==hostRect.width||r.height!==hostRect.height){
+    if(now>=movingUntil)alignLayer();
+    frame=hostFrame(r);
+    moveWithHost();
+    movingUntil=now+140;
+  }
+  return now<movingUntil;
+}
 function getFrame(){
   hostHidden=false;
   if(s.followHost&&!bench){
     const host=desktop.host();
     if(host?.visible){
-      if(activeHandle!==host.handle)lastBounds=null;
+      if(activeHandle!==host.handle){
+        link?.detach();lastBounds=translate=null;movingUntil=-Infinity;rejectedHost=0;
+      }
       activeHandle=host.handle;
-      const a=screen.screenToDipPoint({x:host.x,y:host.y});
-      const b=screen.screenToDipPoint({x:host.x+host.width,y:host.y+host.height});
-      return {left:a.x,top:a.y,right:b.x,bottom:b.y};
+      return hostFrame(host);
     }
     hostHidden=true;activeHandle=0;
   }
-  activeHandle=0;
+  link?.detach();activeHandle=0;hostRect=translate=null;movingUntil=-Infinity;
   return toFrame(screen.getPrimaryDisplay().workArea);
 }
 let previewSettings=null,previewTimer;
@@ -206,16 +260,31 @@ function endPreview(){
     if(scene.collapsed)send('bubble',null);
   }
 }
+function surfaceBounds(){
+  const physical=link?.bounds();
+  return physical?screen.screenToDipRect(null,physical):win.getBounds();
+}
+function moveWithHost(){
+  if((link?.host&&link.sameSize(hostRect))||translate?.(hostRect))lastBounds=surfaceBounds();
+  else position();
+}
 function position(){
   const effective=framing(previewSettings||s);
   const {wide,zoom}=view(effective);
   const next=locate(effective,frame,wide);
   Object.assign(next.geometry,{wide,zoom,wingRoom:wide&&wingRoom(effective)});
   const b=win.getBounds();
-  if(Object.keys(b).some(k=>Math.abs(b[k]-next.bounds[k])>=1)){
+  if(link?.host){
+    if(!link.resize(screen.dipToScreenRect(null,next.bounds),hostRect)){
+      rejectedHost=activeHandle;
+      if(link.detach())win.setBounds(next.bounds,false);
+    }
+    lastBounds=surfaceBounds();
+  }else if(Object.keys(b).some(k=>Math.abs(b[k]-next.bounds[k])>=1)){
     win.setBounds(next.bounds,false);
     lastBounds=win.getBounds();
   }else lastBounds=b;
+  translate=link?.host?null:desktop.trackWidget(win,activeHandle,hostRect);
   geo=next.geometry;
   const value=JSON.stringify(geo);
   if(lastConfig!==value){lastConfig=value;if(ready)send('config',geo);}
@@ -234,14 +303,14 @@ function syncWindow(){
   const visible=!manualHide&&!hostHidden&&!fullscreen;
   if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
   if(visible===draw&&win.isVisible()===visible){
-    if(visible&&s.followHost)desktop.alignHost(win,activeHandle);
+    if(visible&&s.followHost)alignLayer();
     return;
   }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
   if(visible){
     lastCursor='';checkPointer();win.showInactive();
-    if(s.followHost)desktop.alignHost(win,activeHandle);
+    if(s.followHost)alignLayer();
   }else {press=null;hit(false);win.hide();}
   send('run',visible);panel.reset();
   const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
@@ -257,7 +326,13 @@ function hit(value){
 }
 function checkPointer(){
   if(!alive()||!draw||!geo||bench||press)return 100;
-  const p=screen.getCursorScreenPoint(),box=lastBounds??win.getBounds();
+  if(followMovement(performance.now())){
+    // Moving the character under the cursor is not a stroke or a shake.
+    if(!ignore)hit(false);
+    stroke.reset();excitement.reset();headEntered=false;lastCursor='';
+    return link?.host?25:7;
+  }
+  const p=screen.getCursorScreenPoint(),box=lastBounds??surfaceBounds();
   const x=p.x-box.x,y=p.y-box.y,at=pointAt(x,y,geo.girl,isAstra&&s.zoom!==1?geo:null);
   const overCard=bubbleHit(card,x,y);
   const solid=opaque(mask,at.u,at.v);
@@ -293,21 +368,30 @@ function poll(){
 function tick(){
   if(unload)return;
   if(!manualHide){
-    const prev=frame;
+    const prev=frame,old=hostRect;
     frame=getFrame();
-    if(!hostHidden&&!press&&(!lastBounds||!prev||prev.left!==frame.left||prev.right!==frame.right||
-       prev.top!==frame.top||prev.bottom!==frame.bottom))position();
+    const changed=(old&&hostRect&&(old.x!==hostRect.x||old.y!==hostRect.y))||!prev||prev.left!==frame.left||prev.right!==frame.right||
+       prev.top!==frame.top||prev.bottom!==frame.bottom;
+    if(!hostHidden&&!press&&(!lastBounds||changed)){
+      if(changed&&activeHandle&&draw)movingUntil=performance.now()+140;
+      moveWithHost();
+    }
   }
   syncWindow();retireIfClosed();scene.tick();
   if(previewUntil&&performance.now()>=previewUntil){previewUntil=0;activity();send('state',work);}
-  if(keyboardOff&&!nap.asleep&&ready&&draw&&work==='idle'&&!previewUntil){
+  if(typing.pending){
+    const now=performance.now();
+    if(keyboardOff&&canType(now))typing.finish(now,s);
+    else typing.clear();
+  }
+  if(keyboardOff&&s.naps&&!nap.asleep&&ready&&draw&&work==='idle'&&!previewUntil){
     const now=performance.now(),level=Math.floor(nap.drowsiness(now)*40);
     if(level!==lastDoze){lastDoze=level;send('doze',level/40);}
     if(nap.due(now)&&scene.collapsed&&!press&&!previewSettings)snooze();
   }
   if(s.autoQuoteEnabled){
     const now=Date.now();
-    const busy=nap.asleep||!!previewUntil||!draw||!!previewSettings||!scene.collapsed||press||panel.sampling||work!=='idle'||lastDoze>20;
+    const busy=nap.asleep||typing.active||!!previewUntil||!draw||!!previewSettings||!scene.collapsed||press||panel.sampling||work!=='idle'||lastDoze>20;
     if(!nextQuoteAt||busy)nextQuoteAt=now+s.autoQuoteIntervalSeconds*1000;
     else if(now>=nextQuoteAt){nextQuoteAt=0;scene.show('quote');}
   }
@@ -406,6 +490,7 @@ function listen(){
 }
 async function restoreDefaults(){
   if(loading||changingStartup||!ready)throw Error('busy');
+  typing.reset();
   const next=restoredSettings(s);
   if(bench)next.followHost=false;
   const wasListening=s.signals;
@@ -476,14 +561,20 @@ async function applySetting(key,value){
     }
     return;
   }
-  if(key==='idleMode')Object.assign(s,idleFlags(value));
+  if(key==='rhythm'||timingKeys.includes(key)){
+    const current={...s,...typing.delays(s)};
+    const rhythm=key==='rhythm'?value:'custom';
+    Object.assign(s,timing({...current,rhythm,[key]:value}));
+    typing.reset();
+  }else if(key==='idleMode')Object.assign(s,idleFlags(value));
   else s[key]=value;
   if(key==='stars'){excitement.reset();starsUntil=0;}
   if(key==='rub')stroke.reset();
   if(key==='signals')listen();
-  if(key==='naps')configureNap();
+  if(key==='typingGlance'||key==='companion')typing.reset();
+  if(['naps','typingGlance','companion'].includes(key))configureNap();
   if(key==='followMouse')lastCursor='';
-  send('features',features(s));persist();
+  send('features',{...features(s),...typing.delays(s)});persist();
 }
 function menuCommand(name,value){
   activity();
@@ -613,12 +704,12 @@ ipcMain.on('event',async(e,k,v)=>{
     if(lastGood&&s.model!==lastGood)reload({model:lastGood,zoom:undefined});
   }
   const wakingPress=k==='press'&&nap.asleep;
-  if(k==='menu'||k==='press'||k==='next'||k==='engaged')activity();
+  if(k==='menu'||k==='press'||k==='next'||k==='engaged'){typing.clear();activity();}
   if(k==='menu')popup();
   if(k==='next')scene.bubbleClick();
   if(k==='refresh'&&!scene.collapsed)scene.refreshInside();
   if(k==='scale'&&[1,-1].includes(v))applySetting('scale',s.scale+v*.05);
-  if(k==='press'){endPreview();press={box:win.getBounds(),origin:s,wakingPress};excitement.reset();stroke.reset();}
+  if(k==='press'){endPreview();press={box:surfaceBounds(),origin:s,wakingPress};excitement.reset();stroke.reset();}
   if(k==='drag'&&press&&Number.isFinite(v.dx)&&Number.isFinite(v.dy)){
     const moved=drag(framing(press.origin),frame,press.box,v.dx,v.dy,view().wide);
     s={...moved,trim:s.trim,lens:s.lens};position();
@@ -648,11 +739,51 @@ function shutdown(){
   clearTimeout(bootTimer);
   unload=true;updater?.stop();installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
   keyboardOff?.();keyboardOff=null;
+  if(link?.host&&win&&!win.isDestroyed())link.detach();
   clearTimeout(previewTimer);clearTimeout(timer);clearTimeout(clock);off?.();stopQuota();desktop.dispose();tray.dispose();
   panel.close();
 }
+let rebuilding=false;
+function createSurface(){
+  const createWidget=()=>new BrowserWindow({width:378,height:378,show:false,frame:false,transparent:true,resizable:false,
+    hasShadow:false,alwaysOnTop:!bench&&!s.followHost,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
+    webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'preload.cjs'),backgroundThrottling:false}});
+  win=link&&s.followHost?link.create(desktop.host()?.handle,createWidget):createWidget();
+  const surface=win;
+  // Destroying a parent HWND can destroy its children without WM_CLOSE.
+  // Rebuild the widget only. Keep the panel, profile and updater in this process.
+  win.once('closed',()=>{
+    if(unload||!link?.host||firstLoad)return shutdown();
+    rebuilding=true;
+    clearTimeout(clock);clearTimeout(timer);clearTimeout(previewTimer);
+    keyboardOff?.();keyboardOff=null;typing.clear();desktop.setMusicEnabled(false);
+    previewSettings=press=mask=card=lastBounds=translate=hostRect=null;
+    activeHandle=0;lastCursor=lastConfig='';ignore=true;
+    draw=ready=loading=false;
+    link=createWindowLink();
+    setImmediate(async()=>{
+      if(unload)return;
+      try{
+        createSurface();
+        await reload();
+        if(!unload)tick();
+      }catch(error){startupFailed(error);}
+      finally{rebuilding=false;}
+    });
+  });
+  win.webContents.on('render-process-gone',()=>{if(firstLoad&&!unload)app.niangRecover?.();});
+  win.on('move',()=>{lastBounds=null;});
+  win.on('resize',()=>{lastBounds=null;});
+  win.on('close',()=>link?.detach());
+  win.webContents.once('destroyed',()=>{
+    if(win===surface&&!rebuilding&&!link?.host)shutdown();
+  });
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',e=>e.preventDefault());
+  win.setIgnoreMouseEvents(true,{forward:true});
+}
 app.on('before-quit',shutdown);
-app.on('window-all-closed',()=>app.quit());
+app.on('window-all-closed',()=>{if(!rebuilding)app.quit();});
 app.whenReady().then(async()=>{
   if(automatic){
     // A moved model must reach reload() so the user can re-import it from the tray.
@@ -662,18 +793,8 @@ app.whenReady().then(async()=>{
   session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,cb)=>cb({cancel:true}));
-  win=new BrowserWindow({width:378,height:378,show:false,frame:false,transparent:true,resizable:false,
-    hasShadow:false,alwaysOnTop:!bench&&!s.followHost,skipTaskbar:true,focusable:false,backgroundColor:'#00000000',
-    webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:join(here,'preload.cjs'),backgroundThrottling:false}});
-  // app.exit() skips before-quit. Cancel both pollers even on forced teardown.
-  win.once('closed',shutdown);
-  win.webContents.on('render-process-gone',()=>{if(firstLoad&&!unload)app.niangRecover?.();});
-  win.on('move',()=>{lastBounds=null;});
-  win.on('resize',()=>{lastBounds=null;});
-  win.webContents.once('destroyed',shutdown);
-  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-  win.webContents.on('will-navigate',e=>e.preventDefault());
-  win.setIgnoreMouseEvents(true,{forward:true});
+  screen.on('display-metrics-changed',()=>{lastBounds=translate=null;link?.invalidate();});
+  createSurface();
   if(bench){
     const output=process.argv.includes('--motion-v6')?join(root,'artifacts','motion-v6'):process.argv.includes('--motion-v5')?join(root,'artifacts','motion-v5'):process.argv.includes('--motion-v4')?join(root,'artifacts','motion-v4'):process.argv.includes('--motion-v3')?join(root,'artifacts','motion-v3'):
       process.argv.includes('--motion-v2')?join(root,'artifacts','motion-v2'):join(root,'artifacts');
@@ -702,9 +823,10 @@ app.whenReady().then(async()=>{
     if(!loading&&!ready&&!failed){app.quit();return;}
     tick();if(draw&&!timer)poll();
   }
-}).catch(e=>{
+}).catch(startupFailed);
+function startupFailed(e){
   if(app.niangRecover?.())return;
   if(bench)console.error(e);
   else if(!automatic)dialog.showErrorBox('实时挂件','启动失败，请检查安装与模型目录。');
   app.exit(1);
-});
+}
