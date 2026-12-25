@@ -30,6 +30,16 @@ function mockWindows(t, windows) {
     },
     CloseHandle(h) { if(h===7)counts.closed++; },
     GetForegroundWindow() { return counts.foreground; },
+    GetWindow(h, direction) {
+      assert.equal(direction, 3);
+      counts.steps = (counts.steps || 0) + 1;
+      if (counts.switchAt === h) counts.foreground = 99;
+      return windows[h]?.above || 0;
+    },
+    GetWindowLongW(h, field) {
+      assert.equal(field, -20);
+      return windows[h].exStyle || 0;
+    },
     EnumWindows(cb) {
       counts.enumerations++;
       for (const key of Object.keys(windows)) cb(+key);
@@ -176,6 +186,41 @@ test('foreground follow keeps an own menu attached only to the last valid Codex 
     assert.equal(focus(1), null);
     assert.equal(calls.enumerations, 0);
     assert.equal(calls.scans, calls.closed);
+    d.dispose();
+  });
+
+test('a visible widget covered by foreground Codex is lifted once without keeping topmost',
+  { skip: process.platform !== 'win32' }, t => {
+    const host = { pid: 789101, name: 'Codex.exe', x: 0, y: 0, width: 1100, height: 700 };
+    const windows = { 1: host, 2: { pid: process.pid, name: 'Widget.exe', above: 3 },
+      3: { pid: 789103, name: 'Other.exe', above: 1 } };
+    const calls = mockWindows(t, windows);
+    let time = 0;
+    const d = createDesktop({ now: () => time });
+    calls.foreground = 1;
+    const active = d.host(true).handle;
+    const changes = [];
+    const widget = { getNativeWindowHandle: () => Buffer.from([2, 0, 0, 0, 0, 0, 0, 0]),
+      setAlwaysOnTop: value => changes.push(value) };
+    const check = () => d.ensureAboveHost(widget, active);
+    check();
+    assert.deepEqual(changes, [true, false]);
+    check();
+    assert.equal(changes.length, 2, 'no repeated lifts every tick');
+    time += 1000;
+    host.above = 2; windows[2].above = 0;
+    check();
+    host.above = 0; windows[2].above = 3;
+    calls.foreground = 2; check(); // own menu
+    calls.foreground = 1; host.exStyle = 8; check(); // pinned host
+    host.exStyle = 0; calls.switchAt = 3; check();
+    assert.equal(calls.foreground, 99);
+    calls.foreground = 1; calls.switchAt = 0;
+    windows[3].above = 2; calls.steps = 0; check(); // order changed during the scan
+    assert.ok(calls.steps <= 65);
+    assert.equal(changes.length, 2);
+    windows[3].above = 1; check();
+    assert.deepEqual(changes, [true, false, true, false]);
     d.dispose();
   });
 

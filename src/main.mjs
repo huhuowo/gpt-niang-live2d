@@ -232,7 +232,12 @@ function syncWindow(){
   const visible=!manualHide&&!hostHidden;
   if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
   // If Windows hid the window independently, repair it on the next foreground tick.
-  if(visible===draw&&win.isVisible()===visible)return;
+  if(visible===draw&&win.isVisible()===visible){
+    // A visible window can still be underneath Codex. Repair its order
+    // without replaying the greeting or restarting the renderer.
+    if(visible&&s.followHost&&!press&&!panel.sampling)desktop.ensureAboveHost(win,activeHandle);
+    return;
+  }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
   clearTimeout(timer);
   if(visible){lastCursor='';checkPointer();win.showInactive();if(s.followHost&&!panel.sampling)win.moveTop();}else {press=null;hit(false);win.hide();}

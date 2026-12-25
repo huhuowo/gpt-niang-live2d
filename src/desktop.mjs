@@ -33,6 +33,8 @@ function nativeWindows() {
   }
   const enumerate = user.func('int __stdcall EnumWindows(NiangEnumProc *callback, intptr_t param)');
   const foreground = user.func('intptr_t __stdcall GetForegroundWindow()');
+  const adjacent = user.func('intptr_t __stdcall GetWindow(intptr_t hwnd, uint32_t direction)');
+  const style = user.func('int32_t __stdcall GetWindowLongW(intptr_t hwnd, int32_t field)');
   const ownerPid = user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t hwnd, _Out_ uint32_t *pid)');
   const shown = user.func('int __stdcall IsWindowVisible(intptr_t hwnd)');
   const iconic = user.func('int __stdcall IsIconic(intptr_t hwnd)');
@@ -45,6 +47,18 @@ function nativeWindows() {
   return {
     // TOOLHELP gives executable basenames without opening foreign processes.
     foreground() { return Number(foreground()); },
+    behind(widget, host) {
+      const prev = 3; // GW_HWNDPREV, towards the top of the Z order
+      if (Number(adjacent(host, prev)) === widget) return false;
+      // HWNDs can disappear or change order during traversal. Only act on a
+      // positive match, and don't fight a host pinned by the user.
+      let h = widget;
+      for (let i = 0; h && i < 64; i++) {
+        h = Number(adjacent(h, prev));
+        if (h === host) return !(style(host, -20) & 8); // GWL_EXSTYLE, WS_EX_TOPMOST
+      }
+      return false;
+    },
     candidates(targetPid = 0) {
       const ids = new Set();
       const snap = snapshot(2, 0); // TH32CS_SNAPPROCESS
@@ -245,6 +259,7 @@ export function watchKeyboardIdle(win,activity){
 
 export function createDesktop({ win, com, now = () => performance.now() } = {}) {
   let disposed = false, enabled = false, find = null, activeHost = null;
+  let liftedHost = 0, retryLift = 0;
   let meter = null, refresh = -Infinity;
   function stop() {
     meter?.close();
@@ -253,6 +268,20 @@ export function createDesktop({ win, com, now = () => performance.now() } = {}) 
   }
   return {
     windowExists(handle) { return !!(handle && !disposed && win?.pid(handle)); },
+    ensureAboveHost(widget, host) {
+      if (disposed || !host || !win || win.foreground() !== host) return;
+      const t = now();
+      if (host === liftedHost && t < retryLift) return;
+      const raw = widget.getNativeWindowHandle();
+      const handle = raw.length === 8 ? Number(raw.readBigUInt64LE()) : raw.readUInt32LE();
+      if (!win.behind(handle, host) || win.foreground() !== host) return;
+      // moveTop() can leave a non-activating window behind the foreground app.
+      // Return immediately to the normal band, without activating the widget.
+      liftedHost = host;
+      retryLift = t + 750;
+      try { widget.setAlwaysOnTop(true); }
+      finally { widget.setAlwaysOnTop(false); }
+    },
     host(requireForeground = false) {
       if (disposed || (!win && process.platform !== 'win32')) return null;
       win ??= nativeWindows();
