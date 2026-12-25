@@ -10,7 +10,7 @@ const files=[
   'lib/LICENSE','lib/runtime/plan.mjs','lib/src/core/layout.mjs','lib/src/core/quota.mjs','lib/src/core/scene.mjs',
   'scripts/compare.py','scripts/report-motion.py','scripts/sampler.py','scripts/signal.mjs','scripts/source.mjs',
   ...['attention','character','desktop','excitement','legacy','main','motion','packs','position','render','signals','usage','verify'].map(x=>'src/'+x+'.mjs'),
-  'src/behavior.mjs','tests/behavior.test.mjs',
+  'src/behavior.mjs','tests/behavior.test.mjs','src/tray.mjs','tests/tray.test.mjs',
   ...['scheduler','companionship','interaction'].flatMap(x=>['src/'+x+'.mjs','tests/'+x+'.test.mjs']),
   'src/contour.mjs','tests/contour.test.mjs','src/pacing.mjs','src/widget.mjs','src/menu.mjs','tests/menu.test.mjs',
   'src/index.html','src/style.css','src/preload.cjs',

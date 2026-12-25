@@ -22,13 +22,13 @@ export function features(raw={}){
 }
 export function restoredSettings(s){
   return resized({...s,...features(),mode:startupMode(),bubbleFit:'balanced',zoom:undefined,
-    preferDiscrete:true,followHost:true,bubbleTapAdvance:false,soundOn:true,soundVolume:.9,
+    preferDiscrete:true,followHost:true,showTray:false,bubbleTapAdvance:false,soundOn:true,soundVolume:.9,
     autoQuoteEnabled:false,autoQuoteIntervalSeconds:60},defaultSize,true);
 }
 export function wingRoom({lens=1,trim=3}){return lens<=1&&trim<=6;}
 export function panelState(s,{music,loading,astra}){
   return {...features(s),idleMode:idleMode(s),mode:s.mode,scale:s.scale,followHost:s.followHost,autoStart:s.autoStart!==false,
-    bubbleScale:s.bubbleScale??s.scale,bubbleFit:s.bubbleFit??'balanced',
+    showTray:s.showTray===true,bubbleScale:s.bubbleScale??s.scale,bubbleFit:s.bubbleFit??'balanced',
     whole:s.zoom===1,zoom:s.zoom??(astra?0:1),music,loading,astra};
 }
 export function validOption(key,value){
@@ -42,7 +42,7 @@ export function validOption(key,value){
   if(key==='idleMode')return ['adaptive','saver','constant'].includes(value);
   if(key==='mode')return value==='lite'||value==='full';
   if(key==='scale'||key==='bubbleScale')return Number.isFinite(value)&&value>=.5&&value<=2;
-  return [...toggles,'music','followHost','saver','autoStart'].includes(key)&&typeof value==='boolean';
+  return [...toggles,'music','followHost','saver','autoStart','showTray'].includes(key)&&typeof value==='boolean';
 }
 export function createRate(){
   let last=null;

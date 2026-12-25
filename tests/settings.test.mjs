@@ -24,18 +24,27 @@ test('one idle setting represents all existing power choices without ambiguous s
 });
 test('restore defaults keeps the model, anchor, position and startup preference',()=>{
   const saved={...locationSettings({scale:1.2,side:'right',anchor:'right',right:38,bottom:10}),
-    model:'local pack',mode:'lite',autoStart:false,followHost:false,followMouse:false,
+    model:'local pack',mode:'lite',autoStart:false,followHost:false,followMouse:false,showTray:true,
     autoQuoteEnabled:true,bubbleFit:'manual',frameLimit:50,stars:false,zoom:2.25,saver:true,soundOn:false};
   const restored=restoredSettings(saved);
   for(const name of ['model','side','anchor','right','autoStart'])assert.equal(restored[name],saved[name]);
   assert.equal(restored.scale,.85);assert.equal(restored.bubbleScale,.65);
   assert.equal(restored.mode,'full');assert.equal(restored.frameLimit,60);
   assert.equal(restored.zoom,undefined);assert.equal(restored.autoQuoteEnabled,false);
+  assert.equal(restored.showTray,false);
   assert(restored.stars&&restored.soundOn&&restored.followHost&&restored.followMouse);
   assert.equal(idleMode(restored),'adaptive');
   assert.deepEqual(restoredSettings(restored),restored);
   assert(validOption('resetDefaults',true)&&!validOption('resetDefaults','true'));
   assert.equal(saved.mode,'lite');
+});
+test('tray visibility is opt-in, strictly boolean and separate from rendering',()=>{
+  assert.equal(panelState({},{}).showTray,false);
+  for(const value of [undefined,null,false,true,'true','false',0,1,{}]){
+    assert.equal(panelState({showTray:value},{}).showTray,value===true);
+    assert.equal(validOption('showTray',value),typeof value==='boolean');
+    assert(!('showTray' in features({showTray:value})));
+  }
 });
 test('panel data contains only typed options, never model or account data',()=>{
   const options={...features({rub:false,followMouse:false}),model:'private',sensitive:42,mode:'lite',scale:1.2,followHost:true};
@@ -99,6 +108,14 @@ test('the panel sends numeric zoom commands and preserves disabled preferences',
     },
   }};
   await import('../src/panel.mjs');
+  assert.equal(nodes.showTray.checked,false);
+  for(const checked of [true,false]){
+    nodes.showTray.checked=checked;
+    await nodes.showTray.change();
+    assert.deepEqual(calls.pop(),['showTray',checked]);
+    assert.equal(nodes.showTray.checked,checked);
+    assert.equal(nodes.followHost.checked,true);
+  }
   assert.equal(nodes.zoom.value,'0');
   assert.equal(nodes.wingMotion.disabled,false);
   for(const value of [1,1.94,2.25,2.6,0]){

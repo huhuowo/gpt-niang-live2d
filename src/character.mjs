@@ -14,6 +14,25 @@ export function profileFor(rig,zoom,astra=false,wide=false){
   return {view:{zoom:z,panX,panY},eyeU,eyeV,width,w,h,unit,
     actions:{astra,lookDown:nine?-.93:-.62,lookUp:nine?.69:.5,tilt:nine?12:8}};
 }
+// The player shrinks the sclera and moves both lash meshes about this same
+// line. Keep it on the drawn lower rim, including on a tilted face. A strong
+// two-eye smile blends back to the artist's arched closed-eye texture.
+export function blinkLine(nativeY,lowerY,smile){
+  if(!Number.isFinite(lowerY))return nativeY;
+  const t=clamp((smile-.54)/.36,0,1);
+  return lowerY+(nativeY-lowerY)*(.04+.96*t*t*(3-2*t));
+}
+
+// Only the closing side of a wink needs less cheek lift. Preserve the input
+// object shared with the solver and the natural pose of the other eye.
+export function winkLids(p){
+  const gap=p.ParamEyeLOpen-p.ParamEyeROpen;
+  if(!gap)return p;
+  const key=gap>0?'ParamEyeRSmile':'ParamEyeLSmile';
+  if(!(p[key]>.16))return p;
+  const t=clamp(Math.abs(gap)/.5,0,1);
+  return {...p,[key]:p[key]-(p[key]-.16)*t*t*(3-2*t)};
+}
 // Preserve pixel scale when cropping the bottom of the viewport.
 export function trimmedView(view,ratio){
   if(ratio===1)return view;

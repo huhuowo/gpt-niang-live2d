@@ -137,6 +137,7 @@
       <div class="box">
         <label><span>随 Codex 启动</span><small>登录后等 Codex 到前台才加载</small><input id="autoStart" type="checkbox" role="switch" aria-label="随 Codex 启动"></label>
         <label><span>窗口跟随</span><small>仅在 Codex 前台显示</small><input id="followHost" type="checkbox" role="switch" aria-label="窗口跟随"></label>
+        <label><span>显示托盘图标</span><small id="trayHint">手动暂停或加载失败时临时显示</small><input id="showTray" type="checkbox" role="switch" aria-label="显示托盘图标" aria-describedby="trayHint"></label>
         <label><span>思考与完成</span><small>需另行配置 Codex 钩子</small><input id="signals" type="checkbox" role="switch" aria-label="思考与完成"></label>
         <label><span>音量律动</span><small id="musicHint">仅读系统播放峰值 · 仅本次</small><input id="music" type="checkbox" role="switch" aria-label="音量律动" aria-describedby="musicHint"></label>
       </div>
@@ -144,7 +145,7 @@
   </fieldset>
   <dialog id="resetDialog" aria-labelledby="resetTitle" aria-describedby="resetNote">
     <h2 id="resetTitle">恢复挂件默认设置？</h2>
-    <p id="resetNote">恢复完整版、60 FPS、推荐取景、互动、声音、语录和 Codex 跟随。保留当前角色、摆放位置和自启动选择。</p>
+    <p id="resetNote">恢复完整版、60 FPS、推荐取景、互动、声音、语录和 Codex 跟随，默认隐藏托盘图标。保留当前角色、摆放位置和自启动选择。</p>
     <div class="actions">
       <button type="button" id="cancelReset" autofocus>取消</button>
       <button type="button" id="confirmReset">恢复默认</button>

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {profileFor,region} from '../src/character.mjs';
+import {profileFor,region,blinkLine,winkLids} from '../src/character.mjs';
 import {animate,pointAt,opaque,resolution} from '../src/motion.mjs';
 import {locationSettings,drag,locate} from '../src/position.mjs';
 import {Scene} from '../lib/src/core/scene.mjs';
@@ -10,6 +10,45 @@ import {budgets} from '../src/motion.mjs';
 import {createAttention,createStroke} from '../src/attention.mjs';
 
 const rig={canvasWidth:1000,canvasHeight:1000,eyeLCenter:[530,270],eyeRCenter:[470,270],head9Axis:{}};
+test('blink closes from above, preserving the lower contour and smile transition',()=>{
+  for(const [axis,rim] of [[16,30],[24,32],[14,12]]){
+    assert.equal(blinkLine(axis,NaN,0),axis);
+    assert.equal(blinkLine(axis,rim,1),axis);
+    let prev=0;
+    for(let i=0;i<=100;i++){
+      const line=blinkLine(axis,rim,i/100);
+      const fraction=(line-rim)/(axis-rim);
+      if(i<=50)assert(Math.abs(fraction)<.05);
+      assert(fraction>=prev-1e-9&&fraction-prev<.05);
+      prev=fraction;
+    }
+  }
+});
+test('only the closing side of a wink relaxes, with no solver feedback',()=>{
+  for(const gesture of ['winkLeft','winkRight']){
+    const p=animate({gesture,age:200},{astra:true}).pose;
+    const original={...p};
+    const shut=gesture==='winkLeft'?'R':'L',other=shut==='R'?'L':'R';
+    const result=winkLids(p);
+    assert(result['ParamEye'+shut+'Smile']<.2);
+    assert.equal(result['ParamEye'+other+'Smile'],p['ParamEye'+other+'Smile']);
+    assert.deepEqual(p,original);
+    assert.equal(result.ParamMouthForm,p.ParamMouthForm);
+    assert.equal(result['ParamEye'+shut+'Open'],0);
+  }
+  for(const open of [1.15,1,.75,.5,.1,0]){
+    const p={ParamEyeLOpen:open,ParamEyeROpen:open,ParamEyeLSmile:1,ParamEyeRSmile:1};
+    assert.equal(winkLids(p),p);
+  }
+});
+test('small opening differences do not switch a smile to a wink in one step',()=>{
+  let prev=1;
+  for(let i=0;i<=100;i++){
+    const p={ParamEyeLOpen:1,ParamEyeROpen:1-i/100,ParamEyeRSmile:1};
+    const v=winkLids(p).ParamEyeRSmile;
+    assert(v<=prev+1e-9&&prev-v<.03);prev=v;
+  }
+});
 test('a different model changes the hit zones without editing the event source',()=>{
   const a=profileFor(rig,1);
   const b=profileFor({...rig,eyeLCenter:[530,560],eyeRCenter:[470,560]},1);

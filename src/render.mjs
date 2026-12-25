@@ -2,7 +2,7 @@ import {createPlayer,parseRigManifest,Live2DWebGLRenderer,createDefaultParams,cr
 import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
 import {animate,budgets,resolution} from './motion.mjs';
-import {profileFor,region,onScreen,proportions,trimmedView} from './character.mjs';
+import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,winkLids} from './character.mjs';
 import {arrivalGaze,createActing,createPursuit,createSway,createWings,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
@@ -27,6 +27,12 @@ const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
 class SourceRenderer extends Live2DWebGLRenderer{
+  shutLineY(left,x,open){
+    const nativeY=super.shutLineY(left,x,open);
+    if(!profile.actions.astra||!this.fLashBend||open>=1)return nativeY;
+    const smile=left?this.fSmileL:this.fSmileR;
+    return blinkLine(nativeY,this.lidYAt(left,x,true),smile);
+  }
   deformPart(part,params,anchors,dst=part.deformedPositions){
     const start=data.detail?performance.now():0;
     super.deformPart(part,params,anchors,dst);
@@ -38,7 +44,8 @@ class SourceRenderer extends Live2DWebGLRenderer{
     // original camera in the player and apply the crop to the viewport only.
     const view=trimmedView(profile.view,height/width);
     if(data.detail)stageStart=performance.now();
-    super.render(params,{...opts,...view},{width,height});
+    const pose=profile.actions.astra?winkLids(params):params;
+    super.render(pose,{...opts,...view},{width,height});
     if(data.detail)paintTime=performance.now()-stageStart;
   }
 }
