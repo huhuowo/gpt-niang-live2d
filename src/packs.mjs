@@ -27,14 +27,14 @@ async function guarded(action) {
 }
 
 function component(s) {
-  check(s && !/[<>:"|?*#%\x00-\x1f]|[. ]$/u.test(s)
+  check(s && !/[<>:"|?*\x00-\x1f]|[. ]$/u.test(s)
     && !/^(con|aux|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:[. ]|$)/i.test(s)
     && !/\.asar$/i.test(s), BAD_PATH);
 }
 
 // Resolve manifest references without passing them through a URL parser.
 function child(base, ref) {
-  check(typeof ref === 'string' && ref.length > 0 && ref.length <= 1024, BAD_PATH);
+  check(typeof ref === 'string' && ref.length > 0 && ref.length <= 1024 && !/[#%]/.test(ref), BAD_PATH);
   const parts = ref.split(/[\\/]/).filter(s => s !== '.');
   check(parts.length <= 24, BAD_PATH);
   parts.forEach(component);

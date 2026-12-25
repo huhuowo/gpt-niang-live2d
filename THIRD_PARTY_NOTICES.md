@@ -47,8 +47,8 @@
 
 本项目支持 [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio) 使用的原生角色包格式，使用独立的 WebGL2 播放器。这里的「Live2D」描述动态立绘的表现形式，当前导入器不读取 Cubism 的 `.moc3` 或 `.model3.json`。源码包不附带角色模型、绑定数据、贴图或预览图。
 
-演示若使用银白龙姬，署名如下。
+首次主动启动时，若没有已选角色，挂件会从 [Sonata1015 的固定版本](https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra)单独下载银白龙姬。GitHub 下载失败时尝试 jsDelivr 的同一版本。角色数据、贴图及许可文件按原样存放，默认取景、视线跟随与展翅由挂件运行时适配。程序不打包角色。
 
 - 角色原案为 [ZipZipPipe](https://space.bilibili.com/4168597) 的 [《AI 娘化》第 3 页](https://www.pixiv.net/artworks/148186519)。[作者在 B 站的分享说明](https://www.bilibili.com/video/BV1bARXBYEZz/)提到允许再创作，文末的 CC BY-NC-SA 4.0 声明专门指向鲸鱼娘。
-- GPT 娘模型由 [Sonata1015](https://github.com/Sonata1015/aigirls-live2d-usmodels) 制作。请自行从作者处取得角色包，阅读[仓库说明](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/LICENSE.md)和 [GPT 娘使用范围](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/characters/astra/LICENSE.md)。
+- GPT 娘模型由 [Sonata1015](https://github.com/Sonata1015/aigirls-live2d-usmodels) 制作。请阅读[仓库说明](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/LICENSE.md)和 [GPT 娘使用范围](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/characters/astra/LICENSE.md)。
 - 该角色包限个人、非商业使用。保留署名、来源及改动说明，分享时保留对应角色目录内的 `LICENSE.md`。商业使用或超出上述范围的用途，请事先征得有关权利人许可。导入其他人物时，依其各自条款处理。

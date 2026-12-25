@@ -61,6 +61,15 @@ test('folder, pack.json and rig.json yield the same role, shared images and loca
   }
 });
 
+test('literal # and % work in local profile folders but not in model references', async t => {
+  const { file, put } = await fixture(t);
+  await put('角色 #100%/rig.json', rig());
+  await put('角色 #100%/parts/a.png', pixel);
+  assert.equal((await loadPack(file('角色 #100%'))).name, '示例');
+  await put('角色 #100%/rig.json', rig('parts/a#1.png'));
+  await assert.rejects(loadPack(file('角色 #100%')), /本地模型/);
+});
+
 test('standalone rig and static WebP work, including non-ASCII names', async t => {
   const { folder, put } = await fixture(t);
   await put('rig.json', rig('素材/身体.webp'));

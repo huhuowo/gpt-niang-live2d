@@ -14,6 +14,8 @@ const files=[
   ...['scheduler','companionship','interaction'].flatMap(x=>['src/'+x+'.mjs','tests/'+x+'.test.mjs']),
   'src/contour.mjs','tests/contour.test.mjs','src/pacing.mjs','src/widget.mjs','src/menu.mjs','tests/menu.test.mjs',
   'src/index.html','src/style.css','src/preload.cjs',
+  'src/default-model.mjs','src/astra-files.json','src/model-setup.mjs','src/model-setup-preload.cjs',
+  'src/model-setup.html','tests/default-model.test.mjs',
   'src/panel-host.mjs','src/panel-preload.cjs','src/panel.html','src/panel.css','src/panel.mjs','src/settings.mjs',
   'src/quote-layout.mjs','src/clicks.mjs','tests/clicks.test.mjs',
   'lib/src/core/quote-values.mjs','src/quotes.mjs','src/expressions.mjs',

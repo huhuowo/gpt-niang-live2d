@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>龙娘 · 首次安装</title>
+  <style>
+    :root{color-scheme:dark;font:13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;color:#f3effb;background:#100e17}
+    body{margin:0;padding:20px 24px;user-select:none;background:linear-gradient(150deg,#271e38,transparent 75%)}
+    header,footer{display:flex;align-items:center;justify-content:space-between}
+    h1{font-size:18px;line-height:26px;font-weight:600;margin:0}
+    h1::before{content:'✦';color:#cab4ff;margin-right:8px}
+    output{font-variant-numeric:tabular-nums;font-size:16px;color:#ddceff}
+    progress{display:block;width:100%;height:6px;margin:15px 0 9px;border:0;border-radius:4px;overflow:hidden;appearance:none}
+    progress::-webkit-progress-bar{background:#443853}
+    progress::-webkit-progress-value{background:linear-gradient(90deg,#b89bff,#d9caff);border-radius:4px}
+    p{margin:0;color:#cabfda}
+    footer{margin-top:22px;color:#b5adc8}
+    button{padding:6px 11px;border:1px solid #cab4ff47;border-radius:8px;background:#cab4ff12;color:#e4d8ff;font:inherit;cursor:pointer}
+    button:hover{background:#cab4ff26}
+    button:focus-visible{outline:2px solid #cab4ff;outline-offset:2px}
+  </style>
+</head>
+<body>
+  <header><h1 id="title">正在安装龙娘</h1><output>0%</output></header>
+  <progress aria-labelledby="title" value="0" max="1"></progress>
+  <p>约 18 MB　·　模型 Sonata1015 · 原案 ZipZipPipe</p>
+  <footer>个人非商业使用<button type="button">导入本地模型</button></footer>
+</body>
+</html>

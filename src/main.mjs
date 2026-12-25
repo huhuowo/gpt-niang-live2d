@@ -35,7 +35,7 @@ app.setName('Niang Motion Lab');
 if(!app.requestSingleInstanceLock())app.exit();
 const automatic=!bench&&process.argv.includes('--autostart');
 app.on('second-instance',(_event,args)=>{
-  if(!bench&&!args.includes('--autostart')&&alive()){setHidden(false);if(draw)popup();else panel.open();}
+  if(!bench&&!args.includes('--autostart')&&alive()&&tray){setHidden(false);if(draw)popup();else panel.open();}
 });
 const saved=join(dataRoot,'options.json');
 const legacy=join(process.env.LOCALAPPDATA,'GPTNiangUsage','state','settings.json');
@@ -114,6 +114,7 @@ function retireIfClosed(){
 }
 const warn=message=>dialog.showMessageBox({type:'warning',title:'实时挂件',message});
 const desktop=createDesktop();
+let installing;
 let win,tray,test,off,frame,geo,ready=false,draw=false,unload=false,manualHide=false,hostHidden=false;
 let ignore=true,press=null,mask=null,card=null,music=false,lastCursor='',lastConfig='',timer,clock,packPending;
 let who='',credit='',lastGood=s.model,loading=false,failed=false,work='idle',isAstra=false;
@@ -302,6 +303,43 @@ function signal(v){
   previewUntil=0;activity();work=v;if(ready)send('state',v);
   if(v==='done')scene.show('completion',{text:'答完啦。'});
   else if(scene.mode==='completion')scene.hide();
+}
+// Run before creating the tray. An existing selection always wins, even if it has moved.
+async function firstModel(){
+  const {installDefault}=await import('./default-model.mjs');
+  const {setupWindow}=await import('./model-setup.mjs');
+  const folder=join(dirname(dataRoot),'models');
+  while(alive()){
+    const controller=new AbortController();
+    installing=controller;
+    let choice,progressWindow;
+    try{
+      const file=await installDefault(folder,{
+        signal:controller.signal,
+        progress(done,total){
+          if(!alive()||controller.signal.aborted)return;
+          progressWindow??=setupWindow(reason=>{
+            choice=reason;
+            controller.abort();
+          });
+          progressWindow.progress(done,total);
+        }
+      });
+      return choice||file;
+    }catch{
+      if(choice||!alive())return choice||'quit';
+    }finally{
+      installing=undefined;
+      progressWindow?.close();
+    }
+    const {response}=await dialog.showMessageBox({
+      type:'warning',title:'龙娘挂件',message:'未能安装默认龙娘',
+      detail:'请检查网络和可用磁盘空间，或导入已有的 LangCore 模型。已有文件不会被覆盖。',
+      buttons:['重试','导入本地模型','退出'],cancelId:2
+    });
+    if(response!==0)return response===1?'local':'quit';
+  }
+  return 'quit';
 }
 function setSource(){
   return dialog.showOpenDialog({title:'选择 LangCore 的角色包或目录',properties:['openFile'],filters:[{name:'pack.json、rig.json、langcore.json',extensions:['json']}]});
@@ -549,7 +587,7 @@ function icon(){
 }
 function shutdown(){
   if(unload)return;
-  unload=true;draw=ready=false;if(sampling)clearInterval(sampling.timer);
+  unload=true;installing?.abort();draw=ready=false;if(sampling)clearInterval(sampling.timer);
   keyboardOff?.();keyboardOff=null;
   clearTimeout(previewTimer);clearTimeout(timer);clearTimeout(clock);off?.();stopQuota();desktop.dispose();tray?.destroy();
   panel.close();
@@ -585,6 +623,11 @@ app.whenReady().then(async()=>{
     test=harness({app,win,send,dir,mode:s.mode,measure,mask:()=>mask,scene,hit,desktop,panel,shutdown,card:()=>card,applySetting});
     win.webContents.on('console-message',details=>{if(details.level==='error')console.error(details.message.slice(0,500));});
   }else{
+    if(!s.model&&!automatic&&!process.argv.includes('--local-only')){
+      const result=await firstModel();
+      if(!alive()||result==='quit'){app.quit();return;}
+      if(result!=='local')s.model=result;
+    }
     tray=new Tray(icon());tray.setToolTip('龙娘 · 实时挂件（右键设置）');
     tray.on('right-click',()=>tray.popUpContextMenu(menu()));
     tray.on('click',()=>setHidden(!manualHide));

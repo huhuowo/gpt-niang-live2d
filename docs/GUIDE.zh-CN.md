@@ -2,11 +2,11 @@
 
 [返回首页，复制 Codex 安装提示词](../README.md)
 
-Windows 透明桌面挂件实验版。用自己取得的 LangCore 模型，点角色看 Codex 剩余额度。支持全桌面视线跟随、角色互动、可选任务事件和音量律动。
+Windows 透明桌面挂件实验版。首次启动自动安装龙娘，点角色看 Codex 剩余额度。支持全桌面视线跟随、角色互动、可选任务事件和音量律动。
 
 本项目复用 [T7moris/GPT-Niang v1.4.0-beta.4](https://github.com/T7moris/GPT-Niang/tree/v1.4.0-beta.4/windows-js) 的位置、气泡、额度与套餐模块，另改编额度数据整理部分。主代码采用 [AGPL-3.0-only](../LICENSE)，上游 MIT 声明保留在 [lib/LICENSE](../lib/LICENSE)。详见[代码与素材声明](../THIRD_PARTY_NOTICES.md)。独立社区项目，未获官方背书。模型、贴图、原版语录和用户资料都不随源码分发。
 
-**首发范围**　Windows 源码版，使用 LangCore 原生模型，不包含角色素材。仅支持本地导入，不能直接加载 Cubism 的 `.model3.json` 或 `.moc3`。需要查额度时请使用已有登录状态的 Windows 商店版 Codex。自动启动默认开启，首次成功导入角色后才登记，可以随时[关闭](#随-codex-启动)。
+**首发范围**　Windows 源码版，使用 LangCore 原生模型，不包含角色素材。可自动取得默认角色，也可另行导入本地角色。不能直接加载 Cubism 的 `.model3.json` 或 `.moc3`。需要查额度时请使用已有登录状态的 Windows 商店版 Codex。自动启动默认开启，首次成功导入角色后才登记，可以随时[关闭](#随-codex-启动)。
 
 ## 启动
 
@@ -19,7 +19,11 @@ npm ci
 npm start
 ~~~
 
-首次选本地已解压的角色包。可以从 [Sonata1015 的仓库](https://github.com/Sonata1015/aigirls-live2d-usmodels) 按[角色授权](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/characters/astra/LICENSE.md)取得文件，保留子目录和 LICENSE.md，选 characters/astra/pack.json。人设原案 ZipZipPipe，模型 Sonata1015，个人非商业用途。已核对的 Astra 默认保留完整翼尖。其他包默认展示整个模型，按需在右键菜单调整。
+Astra 默认保留完整翼尖。其他包默认展示整个模型，按需在右键菜单调整。
+
+**首次启动**　没有已选角色时，程序从 [Sonata1015 的角色仓库](https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra)安装约 18 MB 的 Astra，逐文件校验后存入 `%LOCALAPPDATA%\NiangMotionLab\models`。GitHub 请求失败会尝试 jsDelivr 上的同一版本。人设原案 ZipZipPipe，模型制作 Sonata1015，限个人非商业用途，保留包内 [LICENSE.md](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/main/characters/astra/LICENSE.md)。已有角色优先，后续使用本地文件，无需重复下载。测试、自动启动和安装依赖不会下载模型。
+
+首次启动时可选择「导入本地模型」。离线或不想下载默认模型时直接用 `npm start -- --local-only`。联网失败可重试，或选择已解压的角色目录中的 `pack.json`。自定义角色移动后需手动重选。
 
 **导入后没看到角色？** 先切回桌面版 Codex。跟随模式只在它位于前台时显示。要在其他窗口上看到她，右键紫星托盘图标，在「显示与位置」选择「整个桌面自由拖动」。
 
@@ -95,6 +99,15 @@ npm start
 把不同模型的眼睛位置、相对头宽、取景和动作幅度集中在 [character.mjs](../src/character.mjs)。[motion.mjs](../src/motion.mjs) 根据统一状态和手势算出动作，[render.mjs](../src/render.mjs) 调用播放器。[挂件窗口](../src/widget.mjs)保留气泡和点击反馈，换画质或角色只替换模型画布。[右键菜单](../src/menu.mjs)与设置窗口使用主进程的同一份配置。WebGL 绘制和参数名目前仍依赖这款播放器。
 
 ## 验证和发布
+
+**两档画质与资源占用**　在 RTX 4060、Windows 缩放 175% 下，使用独立配置运行 Astra，人物 85%、镜头 100%、底部裁切 3%。两档各测一次，取长静置后恢复跟随的同一阶段。表中为实际渲染画布尺寸、整个挂件进程组的专用工作集中位数（每档 6 次采样）和应用平均绘制提交帧率。显示缩放、取景和机器负载会影响实测值。
+
+| 画质 | 渲染分辨率 | 运行内存 | 平均帧率 |
+| --- | ---: | ---: | ---: |
+| 轻量版 | 424×411 | 约 155 MiB | 59.85 FPS |
+| 完整版 | 496×481 | 约 168 MiB | 60.02 FPS |
+
+首次跟随时两档内存分别约 183 和 289 MiB，长静置后约 154 和 167 MiB。恢复跟随时专用显存分别约 39 和 168 MiB。轻量档主要减少的是显存占用。互动的目标帧率可以选 60 或 50 FPS，空闲降帧见上文。
 
 **近期复测**　在同一台 RTX 4060 上，新旧两版各测三轮相同轨迹。完整档首次跟随的 1% Low 中位数从 29.39 提到 36.17 FPS，悬停从 45.20 提到 47.45，再次跟随从 47.85 变为 47.56。新版各段均值为 59.43–60.10 FPS，最长间隔 37 毫秒。轻量档首次跟随中位数从 29.39 提到 37.99，但其中一轮最低 17.63，出现两次超过 50 毫秒的间隔。轻量档悬停和再次跟随的中位数分别从 49.20、49.02 降至 38.83、41.84。需要节省显存时再选轻量档。
 
