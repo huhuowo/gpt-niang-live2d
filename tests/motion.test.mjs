@@ -4,7 +4,7 @@ import {profileFor,region,blinkLine,winkLids} from '../src/character.mjs';
 import {animate,pointAt,opaque,resolution,hitShape} from '../src/motion.mjs';
 import {locationSettings,drag,locate} from '../src/position.mjs';
 import {Scene} from '../lib/src/core/scene.mjs';
-import {adaptRig,desktopMesh,hiddenUntilPitch} from '../src/legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails} from '../src/legacy.mjs';
 import {initialSettings,resized} from '../src/position.mjs';
 import {astraTextureLimits,budgets} from '../src/motion.mjs';
 import {createAttention,createStroke} from '../src/attention.mjs';
@@ -294,6 +294,35 @@ test('pitch culling is conservative around masks, opacity blends and dependent m
   }
   const b=part();b.meta.id='face_base';
   assert.equal(hiddenUntilPitch([b]).size,0);
+});
+test('transparent details are skipped only at exact zero on the current side and frame',()=>{
+  const part=(id,role,sideSign=1)=>({meta:{id,visible:true},role,sideSign});
+  const left=part('eye_L_closed','eye_closed'),right=part('eye_R_closed','eye_closed',-1);
+  const iris=part('eye_L_iris','eye_iris'),star=part('eye_R_starry','eye_starry',-1);
+  const teeth=part('mouth_teeth','mouth_teeth'),lip=part('mouth_lip_open','mouth_cavity');
+  const pout=part('mouth_pout','mouth_pout');
+  const gates=hiddenDetails([left,right,iris,star,teeth,lip,pout]);
+  const r={fClosedFactorL:0,fClosedFactorR:.01,fSmileClosedL:.01,fSmileClosedR:0,lidEdges:()=>({})};
+  assert.ok(gates.get(left)(r));assert.ok(!gates.get(right)(r));
+  r.fLashBend=true;
+  assert.ok(!gates.get(left)(r));assert.ok(gates.get(right)(r));
+  r.lidEdges=()=>null;
+  assert.ok(gates.get(left)(r));assert.ok(!gates.get(right)(r));
+  assert.ok(gates.get(iris)(r,0));assert.ok(!gates.get(iris)(r,.001));
+  for(const [layer,key] of [[star,'fStarry'],[pout,'fPoutAlpha'],[teeth,'fOpenAlpha'],[lip,'fOpenAlpha']]){
+    const gate=gates.get(layer);
+    assert.ok(gate({[key]:0}));assert.ok(!gate({[key]:.00001}));assert.ok(!gate({}));
+  }
+});
+test('details keep deforming for dependencies, unknown meshes and eye hit anchors',()=>{
+  const part={role:'eye_closed',meta:{id:'eye_L_closed',visible:true}};
+  for(const field of ['glued','blendOpacity','jawReference','drapeWeights','cavityTongue'])
+    assert.equal(hiddenDetails([{...part,[field]:true}]).size,0);
+  for(const meta of [{clipBy:part.meta.id},{grip:{}}])assert.equal(hiddenDetails([part,{meta}]).size,0);
+  for(const change of [{drape:{}},{visible:false},{id:'eye_L_closed_alt'}])
+    assert.equal(hiddenDetails([{...part,meta:{...part.meta,...change}}]).size,0);
+  for(const role of ['eye_sclera','eye_lashes_lower','eye_mystery','mouth_cavity'])
+    assert.equal(hiddenDetails([{role,meta:{id:role.replace('eye_','eye_L_'),visible:true}}]).size,0);
 });
 test('only historical defaults migrate, keeping the original free placement',()=>{
   const previous={scale:.6,bubbleScale:.6,left:312,bottom:-8,side:'left',anchor:'free'};

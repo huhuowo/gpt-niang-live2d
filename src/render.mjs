@@ -12,7 +12,7 @@ import {createPeekFace,winkWarmupAges} from './expressions.mjs';
 import {gripHeight,portraitBubble,shiftedGirl} from './position.mjs';
 import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention,createTapResponse} from './attention.mjs';
-import {adaptRig,desktopMesh,hiddenUntilPitch} from './legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails} from './legacy.mjs';
 
 export function mountPlayer(stage,send,data){
 // A quality change clones the previous canvas, including inline CSS.
@@ -59,7 +59,7 @@ mask.width=mask.height=104;
 const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
-let eyeIntent,drawnPose,stateFrame=0,motionMs=0,fadeGates,culled=0;
+let eyeIntent,drawnPose,stateFrame=0,motionMs=0,fadeGates,details,culled=0;
 const resolveLids=createWinkLids();
 class SourceRenderer extends Live2DWebGLRenderer{
   guardJaw(part,params,anchors){
@@ -77,8 +77,16 @@ class SourceRenderer extends Live2DWebGLRenderer{
   }
   deformPart(part,params,anchors,dst=part.deformedPositions){
     const threshold=fadeGates?.get(part);
-    if(threshold!==undefined&&dst===part.deformedPositions&&(this.fTurnOn?this.fAngleYDeg:0)<=threshold){
-      // Use this frame's pitch. The renderer must rebuild the mesh the
+    const main=dst===part.deformedPositions;
+    let aperture=1;
+    if(main&&profile.actions.astra){
+      const side=eyeIntent?.wink?.side,old=resolveLids.returning;
+      if(side)aperture=winkAperture(part.meta,side,side==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
+      if(old)aperture*=winkAperture(part.meta,old,old==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
+    }
+    if(main&&((threshold!==undefined&&(this.fTurnOn?this.fAngleYDeg:0)<=threshold)||
+       details?.get(part)?.(this,aperture))){
+      // Use this frame's visibility. The renderer must rebuild the mesh the
       // first time it becomes visible, even when other params are steady.
       part.liveOpacity=0;part.needsDeform=true;
       if(bench)culled++;
@@ -86,12 +94,7 @@ class SourceRenderer extends Live2DWebGLRenderer{
     }
     const start=data.detail?performance.now():0;
     super.deformPart(part,params,anchors,dst);
-    const side=eyeIntent?.wink?.side;
-    const old=resolveLids.returning;
-    if((side||old)&&profile.actions.astra&&dst===part.deformedPositions){
-      if(side)part.liveOpacity*=winkAperture(part.meta,side,side==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
-      if(old)part.liveOpacity*=winkAperture(part.meta,old,old==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
-    }
+    if(aperture!==1)part.liveOpacity*=aperture;
     if(data.detail)meshTime+=performance.now()-start;
     if(geometry.wingRoom&&profile.actions.astra)wings.pose(part,dst);
   }
@@ -369,7 +372,7 @@ async function checkPixels(){
   }
   if(profile.actions.astra&&mode==='full'&&!fadeGates?.size)throw Error('overlay culling inactive');
   if(fadeGates?.size){
-    const gates=fadeGates;
+    const gates=fadeGates,detailGates=details;
     const angles=[-5,0,1,1.1,7,7.2,8,6,0,-3];
     const capture=angle=>{
       player.renderer.render({...createDefaultParams(),ParamAngleY:angle},{...createDefaultRenderOptions(),timeSec:1});
@@ -379,11 +382,14 @@ async function checkPixels(){
     for(const angle of angles){
       capture(angle);
       const expected=pixels.slice();
-      fadeGates=null;
-      capture(angle+.05);
-      capture(angle);
-      if(!pixels.every((v,i)=>v===expected[i]))throw Error('visible change at '+angle);
-      fadeGates=gates;
+      try{
+        fadeGates=null;details=null;
+        capture(angle+.05);
+        capture(angle);
+        if(!pixels.every((v,i)=>v===expected[i]))throw Error('visible change at '+angle);
+      }finally{
+        fadeGates=gates;details=detailGates;
+      }
     }
   }
   send('pixels',results);
@@ -633,6 +639,7 @@ async function start(){
     if(disposed){player.destroy();return;}
     if(limits){
       fadeGates=hiddenUntilPitch(player.renderer.parts);
+      details=hiddenDetails(player.renderer.parts);
       // In player 0.18, sampling at import reads full-size alpha maps for
       // optional triangle pruning. Enable the same shader after upload so
       // the small desktop meshes don't need those temporary pixel copies.

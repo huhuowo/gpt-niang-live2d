@@ -83,6 +83,40 @@ export function hiddenUntilPitch(parts){
   return gates;
 }
 
+// Only independent paint layers are eligible. A transparent mesh can still
+// be a mask, an anchor or an input to another part's deformation.
+export function hiddenDetails(parts){
+  const gates=new Map();
+  if(parts.some(p=>p.meta.grip))return gates;
+  const masks=new Set(parts.map(p=>p.meta.clipBy));
+  for(const part of parts){
+    const {meta,role}=part;
+    if(part.glued||part.blendOpacity||part.jawReference||part.cavityTongue||meta.drape||part.drapeWeights||
+       masks.has(meta.id)||!meta.visible)continue;
+    if(role==='mouth_pout'&&meta.id==='mouth_pout'){
+      gates.set(part,r=>r.fPoutAlpha===0);
+      continue;
+    }
+    if((role==='mouth_teeth'&&meta.id==='mouth_teeth')||
+       (role==='mouth_cavity'&&meta.id==='mouth_lip_open')){
+      gates.set(part,r=>r.fOpenAlpha===0);
+      continue;
+    }
+    if(!/^eye_[LR]_/.test(meta.id)||role!=='eye_'+meta.id.slice(6))continue;
+    if(role==='eye_starry')gates.set(part,r=>r.fStarry===0);
+    if(role==='eye_closed'){
+      const left=part.sideSign>=0;
+      gates.set(part,r=>{
+        if(r.fLashBend&&r.lidEdges(left)!==null)return (left?r.fSmileClosedL:r.fSmileClosedR)===0;
+        return (left?r.fClosedFactorL:r.fClosedFactorR)===0;
+      });
+    }
+    if(role==='eye_iris'||role==='eye_highlight_main'||role==='eye_highlight_sub')
+      gates.set(part,(_r,opacity)=>opacity===0);
+  }
+  return gates;
+}
+
 export function adaptRig(rig){
   const head=rig.head9Axis;
   if(!head||head.deformers||rig.deformers||(!head.parts&&!head.groups))return rig;
