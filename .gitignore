@@ -24,6 +24,7 @@
 /.env*
 *.log
 *.png
+!/docs/quota-preview.png
 *.webp
 *.moc3
 *.zip

@@ -12,7 +12,7 @@ import {createPeekFace,winkWarmupAges} from './expressions.mjs';
 import {gripHeight,portraitBubble,shiftedGirl} from './position.mjs';
 import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention,createTapResponse} from './attention.mjs';
-import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails} from './legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails,overlayCopies} from './legacy.mjs';
 
 export function mountPlayer(stage,send,data){
 // A quality change clones the previous canvas, including inline CSS.
@@ -59,7 +59,7 @@ mask.width=mask.height=104;
 const ctx=mask.getContext('2d',{willReadFrequently:true});
 const fail=e=>{clearTimeout(timer);running=false;send('fault',String(e?.stack||e?.message||e).slice(0,720));};
 stage.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!disposed)fail('WebGL2 context lost');});
-let eyeIntent,drawnPose,stateFrame=0,motionMs=0,fadeGates,details,culled=0;
+let eyeIntent,drawnPose,stateFrame=0,motionMs=0,fadeGates,details,copies,culled=0;
 const resolveLids=createWinkLids();
 class SourceRenderer extends Live2DWebGLRenderer{
   guardJaw(part,params,anchors){
@@ -78,6 +78,7 @@ class SourceRenderer extends Live2DWebGLRenderer{
   deformPart(part,params,anchors,dst=part.deformedPositions){
     const threshold=fadeGates?.get(part);
     const main=dst===part.deformedPositions;
+    if(main&&copies?.reuse(part,this))return;
     let aperture=1;
     if(main&&profile.actions.astra){
       const side=eyeIntent?.wink?.side,old=resolveLids.returning;
@@ -105,6 +106,7 @@ class SourceRenderer extends Live2DWebGLRenderer{
     if(data.detail)stageStart=performance.now();
     const pose=profile.actions.astra?resolveLids(params,eyeIntent,opts.timeSec*1000):params;
     drawnPose=pose;
+    copies?.begin();
     super.render(pose,{...opts,...view},{width,height});
     if(data.detail)paintTime=performance.now()-stageStart;
   }
@@ -640,6 +642,7 @@ async function start(){
     if(limits){
       fadeGates=hiddenUntilPitch(player.renderer.parts);
       details=hiddenDetails(player.renderer.parts);
+      copies=overlayCopies(player.renderer.parts);
       // In player 0.18, sampling at import reads full-size alpha maps for
       // optional triangle pruning. Enable the same shader after upload so
       // the small desktop meshes don't need those temporary pixel copies.

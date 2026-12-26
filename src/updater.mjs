@@ -125,6 +125,7 @@ export function createUpdater({root,enabled=true,offline=false,fetchRelease=fetc
   }
   return {
     entry:join(selected?activeDir(selected):root,'src','main.mjs'),
+    get version(){return version();},
     get enabled(){return enabled;},
     get trial(){return trial;},
     get external(){return !!selected;},

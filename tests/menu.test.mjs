@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { widgetMenu } from '../src/menu.mjs';
+import { updateSummary, widgetMenu } from '../src/menu.mjs';
 
 function fixture({ s, ...overrides } = {}) {
   const calls = [];
@@ -224,4 +224,32 @@ test('panel actions omit repeated settings and preserve the updater and tray swi
   assert(!menu.some(item=>item.label?.includes('设置')));
   find('偏好','自动更新稳定版').click();find('偏好','显示托盘图标').click();
   assert.deepEqual(calls,[['set',{key:'autoUpdate',value:false}],['set',{key:'showTray',value:true}]]);
+});
+
+test('tray groups Astra preferences once, with the same shortcuts in panel preferences',()=>{
+  for(const fromPanel of [false,true]){
+    const {find,calls}=fixture({fromPanel,s:{typingGlance:true,peekHold:3}});
+    const path=fromPanel?['偏好']:['更多','个性化'];
+    if(!fromPanel)assert(!find('更多').submenu.some(i=>['互动','自动探头'].includes(i.label)));
+    find(...path,'互动','打字偷看').click();
+    find(...path,'自动探头','停笔后返回','5 秒').click();
+    find(...(fromPanel?[]:['更多']),'关于与署名').click();
+    assert.deepEqual(calls,[['set',{key:'typingGlance',value:false}],['set',{key:'peekHold',value:5}],['about',undefined]]);
+    const other=fixture({fromPanel,isAstra:false});
+    assert(!other.find(...(fromPanel?['偏好']:['更多'])).submenu.some(i=>['互动','自动探头','个性化'].includes(i.label)));
+  }
+});
+
+test('About reads the verified runtime of older launchers without displaying local paths',()=>{
+  for(const slash of ['\\','/']){
+    const entry=['private','.niang-updates','0.3.4-'+'a'.repeat(64),'src','main.mjs'].join(slash);
+    const old={external:true,entry,trial:true,status:'v0.3.4 · 仅稳定版'};
+    assert.equal(updateSummary(old,'0.3.2'),'当前 v0.3.4（试运行） · 仅稳定版');
+    assert.equal(updateSummary({...old,trial:false,status:'已关闭'},'0.3.3'),'当前 v0.3.4 · 自动更新已关闭');
+    assert.equal(updateSummary({...old,trial:false,status:'v0.3.5 已备好，下次启动生效'},'0.3.3'),
+      '当前 v0.3.4 · v0.3.5 已备好，下次启动生效');
+  }
+  assert.equal(updateSummary({external:false,status:'v0.3.3 · 暂无新版'},'0.3.3'),'当前 v0.3.3 · 暂无新版');
+  assert.equal(updateSummary({external:true,entry:'private',status:'离线启动'},'0.3.3'),'当前版本未知 · 离线启动');
+  assert.equal(updateSummary(undefined,'0.3.4'),'当前 v0.3.4 · 验证模式');
 });

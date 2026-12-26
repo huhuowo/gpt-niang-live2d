@@ -1,12 +1,14 @@
 # Codex Live2D 龙娘挂件 · 复制这句话给 Codex 安装
 
 ~~~text
-请保留原挂件和设置，安装并启动 https://github.com/huhuowo/gpt-niang-live2d
+保留原挂件和设置，安装并启动最新稳定版 https://github.com/huhuowo/gpt-niang-live2d
 ~~~
 
-支持 Windows 10 / 11 x64。首次运行自动下载默认模型（约 18 MB），保留已有角色。额度查询需登录 Codex 桌面版。
+支持 Windows 10 / 11 x64。查额度需在 Codex 桌面版登录 ChatGPT。首次运行自动下载默认模型（约 18 MB），已有角色优先。
 
-[使用指南与排查方法](docs/GUIDE.zh-CN.md) · [任务联动](docs/HOOKS.zh-CN.md)
+[使用指南与排查方法](docs/GUIDE.zh-CN.md) · [任务联动](docs/HOOKS.zh-CN.md) · [24 秒演示](https://www.bilibili.com/video/BV1hAShzLEdj/)
+
+<p align="center"><a href="https://www.bilibili.com/video/BV1hAShzLEdj/"><img src="docs/quota-preview.png" width="270" alt="Astra 与额度气泡，图中为演示数据"></a><br><sub>额度为演示数据　·　角色原案 ZipZipPipe　·　模型 Sonata1015</sub></p>
 
 **[最新稳定版](https://github.com/huhuowo/gpt-niang-live2d/releases/latest)**　初版没测周全，给大家添麻烦了，对不起。谢谢大家帮忙反馈。
 
@@ -18,7 +20,7 @@
 
 ## 手动安装
 
-准备 Node.js 22.12+、npm 和支持 WebGL 2 的显卡驱动。[下载源码](https://github.com/huhuowo/gpt-niang-live2d/archive/refs/heads/main.zip)并解压，在含有 `package.json` 的目录打开 PowerShell。
+准备 Node.js 22.12+、npm 和支持 WebGL 2 的显卡驱动。[下载最新稳定版源码 ZIP](https://github.com/huhuowo/gpt-niang-live2d/releases/latest/download/niang-motion-lab-source.zip) 并解压，在含有 `package.json` 的目录打开 PowerShell。以稳定版附件为准，`main` 可能含有尚未发布的修改。
 
 ~~~powershell
 npm ci

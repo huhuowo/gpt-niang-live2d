@@ -3,21 +3,26 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {bubbleHit} from '../src/bubble-layout.mjs';
 import {createBubble} from '../src/bubble.mjs';
+import {createConversation} from '../src/conversation.mjs';
 import {defaultSize,defaultBubbleSize,docked,drag,initialSettings,linkedScale,locate,locationSettings,portraitBubble,providePeek,resized,shiftedGirl,sizePreference} from '../src/position.mjs';
 import {quoteBook} from '../src/quotes.mjs';
 import {expression,moods} from '../src/expressions.mjs';
 
-test('repeated quota taps reuse the painted rows, but refresh and reopening are visible',async t=>{
+function bubbleFixture(t){
   const prior={document:globalThis.document,Path2D:globalThis.Path2D};
   t.after(()=>{for(const [k,v] of Object.entries(prior)){
     if(v===undefined)delete globalThis[k];else globalThis[k]=v;
   }});
   const nodes=new Map(),events=[];
-  let paints=0,starts=0,cancels=0;
+  const stats={paints:0,starts:0,cancels:0};
   function node(){
-    return {style:{},classList:{toggle(){}},getAttribute(){},setAttribute(){},removeAttribute(){},
-      getContext:()=>({isPointInPath:()=>true,measureText(){}}),querySelector:()=>node(),
-      animate(){starts++;return {cancel(){cancels++;}};},replaceChildren(){paints++;},append(){},
+    const parts=new Map();
+    return {children:[],style:{},classList:{toggle(){}},getAttribute(){},setAttribute(){},removeAttribute(){},
+      getContext:()=>({isPointInPath:()=>true,measureText(){}}),
+      querySelector(key){if(!parts.has(key))parts.set(key,node());return parts.get(key);},
+      animate(){stats.starts++;return {cancel(){stats.cancels++;}};},
+      replaceChildren(){stats.paints++;this.children=[];this.textContent='';},
+      append(item){this.children.push(item);},get childElementCount(){return this.children.length;},
       content:{cloneNode:()=>node()}};
   }
   function get(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}
@@ -27,26 +32,118 @@ test('repeated quota taps reuse the painted rows, but refresh and reopening are 
   const b=createBubble((kind,value)=>events.push([kind,value?.x]));
   const box={x:5,y:20,scale:.8,flip:false,below:false,dots:[]};
   b.place(box);
+  function visibleText(){
+    if(get('card').hidden||get('quota').hidden)return '';
+    const rows=get('rows');
+    const lines=rows.children.flatMap(line=>line.className==='quota-row'
+      ?['.row-label','.row-left','.reset'].map(key=>line.querySelector(key)).filter(n=>!n.hidden).map(n=>n.textContent)
+      :[line.textContent]);
+    return [get('headline').textContent,...lines,rows.textContent].join(' ');
+  }
+  return {b,events,stats,get,box,visibleText};
+}
+
+test('closing releases the cloud with the tails, and an immediate reopen cancels dismissal',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {b,get,events}=bubbleFixture(t);
+  const data={mode:'quota',header:'quota',rows:[]};
+  b.show(data);b.show(null);
+  t.mock.timers.tick(190);
+  b.show(null);
+  t.mock.timers.tick(40);
+  assert.equal(get('card').hidden,true);
+  assert.deepEqual(events,[['card',5],['card',undefined]]);
+  b.show(data);b.show(null);
+  t.mock.timers.tick(110);
+  b.show(data);
+  t.mock.timers.tick(520);
+  assert.equal(get('card').hidden,false);
+  assert.deepEqual(events.at(-1),['card',5]);
+});
+
+test('preparing the first label never opens, animates or reads a quota',t=>{
+  const {b,events,stats,get,visibleText}=bubbleFixture(t);
+  let requests=0;
+  const {scene}=createConversation({publish:data=>b.show(data),readQuota:()=>{requests++;}});
+  assert.equal(get('card').hidden,true);
+  assert.deepEqual([stats.paints,stats.starts,events.length,requests],[1,0,0,0]);
+  assert.equal(visibleText(),'');
+  scene.show('quota');
+  assert.match(visibleText(),/请稍候/);
+  assert.deepEqual([stats.paints,stats.starts,events.length,requests],[1,4,1,0]);
+});
+
+test('repeated quota taps reuse the painted rows, but refresh and reopening are visible',async t=>{
+  const {b,events,stats,get,box}=bubbleFixture(t);
+  const initial=stats.paints;
   const data={mode:'quota',header:'quota',rows:[{visible:true,bar:65,resetText:'1h'}]};
   assert.equal(b.show(data),80);
   for(let revision=1;revision<=24;revision++){
     assert.equal(b.show({...data,revision}),0);
     b.place({...box});
   }
-  assert.equal(paints,1);assert.deepEqual(events,[['card',5]]);
-  assert.deepEqual([starts,cancels],[4,0]);
+  assert.equal(stats.paints-initial,1);assert.deepEqual(events,[['card',5]]);
+  assert.deepEqual([stats.starts,stats.cancels],[4,0]);
   for(const key of ['resetText','bar','tooltip']){
     data.rows[0][key]=key==='bar'?64:'updated';
     b.show(data);
   }
-  assert.equal(paints,4);
+  assert.equal(stats.paints-initial,4);
   b.place({...box,x:9});
   assert.match(get('card').style.transform,/translate\(9px,20px\) scale\(0.8\)/);
   b.show(null);
   await new Promise(resolve=>setTimeout(resolve,530));
   assert.equal(b.show(data),80);
-  assert.deepEqual([starts,cancels],[12,8]);
+  assert.deepEqual([stats.starts,stats.cancels],[12,8]);
   assert.deepEqual(events,[['card',5],['card',9],['card',undefined],['card',9]]);
+});
+
+test('the visible quota text explains first-read failures without placeholder rows or service details',async t=>{
+  const {b,visibleText}=bubbleFixture(t);
+  for(const [errorCode,message,hint] of [
+    ['TIMEOUT',/查询超时/,/↻ 重试/],
+    ['NO_WINDOWS',/未提供额度窗口/,/Codex/],
+    ['NOT_INSTALLED',/未找到 Codex 桌面版/,/检查安装/],
+    ['INVALID_WINDOWS',/数据不完整/,/↻ 重试/],
+    ['unknown',/读取失败/,/检查登录/],
+  ]){
+    const {scene,refresh}=createConversation({
+      publish:card=>b.show(card),
+      readQuota:()=>({ok:false,errorCode,error:'private debug text'}),
+    });
+    scene.characterClick();
+    await refresh();
+    const text=visibleText();
+    assert.match(text,message);assert.match(text,hint);
+    assert.doesNotMatch(text,/private|5 小时|每周|额度读取异常|%/);
+  }
+});
+
+test('refresh failures show the observation time instead of countdowns and forget stale values',async t=>{
+  const {b,visibleText}=bubbleFixture(t);
+  let time=1_800_000_000_000;
+  const success=()=>({ok:true,queryOk:true,observedAt:time,
+    windows:[{minutes:10080,used:22,remaining:78,resetsAt:time/1000+6*86400}]});
+  let result=success();
+  const {scene,refresh}=createConversation({publish:card=>b.show(card),now:()=>time,readQuota:()=>result});
+  scene.characterClick();
+  await refresh();
+  assert.match(visibleText(),/78%.*6 天后重置/);
+  result={ok:false,errorCode:'TIMEOUT'};
+  time+=10_000;
+  await refresh(true);
+  assert.match(visibleText(),/上次 \d\d:\d\d:\d\d.*78%.*查询超时/);
+  assert.doesNotMatch(visibleText(),/重置/);
+  time+=48*3600*1000;
+  scene.tick();
+  scene.characterClick();
+  await refresh();
+  assert.match(visibleText(),/查询超时/);
+  assert.doesNotMatch(visibleText(),/%|重置|上次/);
+  result=success();
+  await refresh(true);
+  assert.match(visibleText(),/剩余额度.*78%.*重置/);
+  assert.doesNotMatch(visibleText(),/查询超时/);
 });
 
 test('the overlay uses one system arrow for the character, capture, bubble and controls',()=>{

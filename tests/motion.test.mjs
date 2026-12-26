@@ -4,12 +4,65 @@ import {profileFor,region,blinkLine,winkLids} from '../src/character.mjs';
 import {animate,pointAt,opaque,resolution,hitShape} from '../src/motion.mjs';
 import {locationSettings,drag,locate} from '../src/position.mjs';
 import {Scene} from '../lib/src/core/scene.mjs';
-import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails} from '../src/legacy.mjs';
+import {adaptRig,desktopMesh,hiddenUntilPitch,hiddenDetails,overlayCopies} from '../src/legacy.mjs';
 import {initialSettings,resized} from '../src/position.mjs';
 import {astraTextureLimits,budgets} from '../src/motion.mjs';
 import {createAttention,createStroke} from '../src/attention.mjs';
 
 const rig={canvasWidth:1000,canvasHeight:1000,eyeLCenter:[530,270],eyeRCenter:[470,270],head9Axis:{}};
+function overlay(id,src='face.png'){
+  const axis={minOpacity:0,maxOpacity:1,fadeInStart:-8,fadeInEnd:-4,fadeOutStart:4,fadeOutEnd:8};
+  const layer=id.endsWith('_temple')||id.startsWith('face_')&&!id.endsWith('_nose_tip');
+  return {role:id.startsWith('face_')?'face_extra':'eye_lashes_upper',
+    meta:{id,src,visible:true,opacity:layer?.8:1,angleOpacity:layer?{x:axis,y:axis}:null},
+    liveOpacity:.25,basePositions:new Float32Array([1,2,3,4]),
+    deformedPositions:new Float32Array(4),needsDeform:true,bufferDirty:false};
+}
+test('a face overlay needs its own source in this draw and retains independent angle fades',()=>{
+  const src=overlay('face_blend_nose_tip'),p=overlay('face_blend_mouth_closed');
+  const copies=overlayCopies([src,p]),r={fTurnOn:true,fAngleXDeg:6,fAngleYDeg:0};
+  copies.begin();
+  assert.equal(copies.reuse(p,r),false);
+  assert.equal(copies.reuse(src,r),false);
+  src.deformedPositions[1]=12;
+  assert.equal(copies.reuse(p,r),true);
+  assert.equal(p.liveOpacity,.4);
+  assert.equal(p.needsDeform,false);
+  assert.equal(p.bufferDirty,true);
+  assert.notEqual(p.deformedPositions,src.deformedPositions);
+  assert.equal(p.deformedPositions[1],12);
+  copies.begin();
+  assert.equal(copies.reuse(p,r),false);
+  src.deformedPositions[1]=16;
+  copies.reuse(src,r);
+  copies.reuse(p,{...r,fAngleYDeg:9});
+  assert.equal(p.liveOpacity,0);
+  copies.reuse(p,{...r,fTurnOn:false});
+  assert.equal(p.liveOpacity,.8);
+  assert.equal(p.deformedPositions[1],16);
+});
+test('left and right lashes inherit only their own blink, unsupported layers use the player',()=>{
+  const left=overlay('eye_L_lashes_upper'),right=overlay('eye_R_lashes_upper');
+  const temple=overlay('eye_L_lashes_upper_temple'),other=overlay('eye_R_lashes_upper_temple');
+  const excluded=[overlay(temple.meta.id,'other.png'),...Array.from({length:6},()=>overlay(temple.meta.id))];
+  excluded[1].glued=true;
+  excluded[2].basePositions[0]=42;
+  excluded[3].vertexBlends=[1];
+  excluded[4].meta.angleOpacity.x.minOpacity=.25;
+  excluded[5].meta.drape=true;
+  excluded[6].meta.visible=false;
+  const copies=overlayCopies([left,right,temple,other,...excluded]);
+  copies.begin();
+  right.liveOpacity=0;
+  copies.reuse(right,{});
+  assert.equal(copies.reuse(temple,{}),false);
+  copies.reuse(left,{});
+  assert.equal(copies.reuse(temple,{}),true);
+  assert.equal(copies.reuse(other,{}),true);
+  assert.equal(temple.liveOpacity,.2);
+  assert.equal(other.liveOpacity,0);
+  for(const p of excluded)assert.equal(copies.reuse(p,{}),false);
+});
 test('full uses two samples per screen axis at desktop size; lite keeps its old budget',()=>{
   const frame={left:0,top:0,right:2194,bottom:1180};
   for(const [scale,wide,full,lite] of [[.85,true,792,424],[1,true,932,496],[2,false,1456,640]]){

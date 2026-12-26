@@ -115,3 +115,11 @@ button:hover {
 .flip #far{left:69px}
 .flip #near{left:55px}
 .below .tail,[hidden]{display:none!important}
+/* Prepare the SVG and label layout before the first tap. The closed card
+   must neither paint nor catch the pointer, including its painted SVG path. */
+#card[hidden]{display:block!important;visibility:hidden}
+#card[hidden],#card[hidden] *{pointer-events:none!important}
+#cloud,.tail{will-change:opacity,scale}
+#scene{will-change:opacity}
+.quota-note{margin-top:5px;white-space:pre-line;text-align:center;line-height:18px}
+.quota-note:only-child{font-size:15px;line-height:22px}

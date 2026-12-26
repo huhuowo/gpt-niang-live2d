@@ -47,6 +47,8 @@
 
 本项目支持 [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio) 使用的原生角色包格式，使用独立的 WebGL2 播放器。这里的「Live2D」描述动态立绘的表现形式，当前导入器不读取 Cubism 的 `.moc3` 或 `.model3.json`。源码包不附带角色模型、绑定数据、贴图或预览图。
 
+仓库首页的额度演示图取自本项目的挂件演示，使用下述 Astra 角色和模拟额度。角色美术限个人非商业使用，演示图不随项目制作的稳定版源码 ZIP 或自动更新包分发。
+
 首次主动启动时，若没有已选角色，挂件会从 [Sonata1015 的固定版本](https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra)单独下载银白龙姬。GitHub 下载失败时尝试 jsDelivr 的同一版本。角色数据、贴图及许可文件按原样存放，默认取景、视线跟随与展翅由挂件运行时适配。程序不打包角色。
 
 - 角色原案为 [ZipZipPipe](https://space.bilibili.com/4168597) 的 [《AI 娘化》第 3 页](https://www.pixiv.net/artworks/148186519)。[作者在 B 站的分享说明](https://www.bilibili.com/video/BV1bARXBYEZz/)提到允许再创作，文末的 CC BY-NC-SA 4.0 声明专门指向鲸鱼娘。

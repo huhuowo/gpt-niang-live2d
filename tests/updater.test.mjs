@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {buildBundle,runtimeFingerprint,runtimeFiles} from '../src/update-bundle.mjs';
 import {createUpdater} from '../src/updater.mjs';
+import {updateSummary} from '../src/menu.mjs';
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'niang-update-'));
@@ -35,6 +36,28 @@ function fixture(t){
   return {root,write,boot,first,second,state};
 }
 const entry=u=>readFileSync(u.entry,'utf8');
+test('About distinguishes the running version from a staged update, a trial and a rollback',async t=>{
+  const {boot,second}=fixture(t);
+  const describe=u=>updateSummary(u,'0.3.0');
+  const a=boot();a.ready();await a.check();
+  assert.equal(a.version,'0.3.0');
+  assert.equal(describe(a),'当前 v0.3.0 · v0.4.0 已备好，下次启动生效');
+  a.stop();
+  const b=boot({fetchRelease:async()=>second});
+  assert.equal(b.version,'0.4.0');
+  assert.equal(describe(b),'当前 v0.4.0（试运行） · 仅稳定版');
+  b.ready();
+  assert.equal(describe(b),'当前 v0.4.0 · 仅稳定版');
+  await b.check();b.stop();
+  const c=boot();
+  assert.equal(c.version,'0.5.0');
+  assert.equal(c.failBoot(),true);
+  const rollback=boot();
+  assert.equal(describe(rollback),'当前 v0.4.0 · 上次更新未完成，已保留原版');
+  rollback.enable(false);
+  assert.equal(describe(rollback),'当前 v0.4.0 · 自动更新已关闭');
+  assert.equal(describe(boot({offline:true})),'当前 v0.4.0 · 离线启动');
+});
 test('startup failure can only request a single recovery, including a previously promoted runtime',async t=>{
   const {boot,second}=fixture(t);
   const a=boot();assert.equal(a.failBoot(),false);a.ready();await a.check();a.stop();

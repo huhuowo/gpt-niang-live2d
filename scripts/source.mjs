@@ -35,7 +35,12 @@ for(const file of files){
     if(lstatSync(path).isSymbolicLink())throw Error('Symlink in '+file);
   }
   if(!lstatSync(path).isFile())throw Error(file);
-  const text=readFileSync(path);
+  // Keep the source archive text-only. The video link above the repository
+  // screenshot remains available even in a checkout without the artwork.
+  const bytes=readFileSync(path);
+  const text=file==='README.md'
+    ?Buffer.from(bytes.toString('utf8').replace(/^<p align="center">[^\r\n]*src="docs\/quota-preview\.png"[^\r\n]*<\/p>\r?\n\r?\n/m,''))
+    :bytes;
   if(text.includes(0)||/[a-z]:[\\/]+(?:Users|Projects)[\\/]+|(?:gh[pousr]_|github_pat_|sk-)[\w-]{24}|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY/i.test(text.toString()))
     throw Error('Review local content in '+file);
   const name=Buffer.from('niang-motion-lab/'+file),compressed=deflateRawSync(text);

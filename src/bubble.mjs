@@ -1,5 +1,10 @@
 // Adapted from GPT-Niang windows-js/ui/widget.mjs. MIT, see ../lib/LICENSE.
 // The same card accepts a quote, completion or a formatQuota result. No player dependency.
+export function loadingQuota(){
+  const text='正在读取订阅额度…';
+  return {mode:'quota',header:'正在读取',note:'请稍候…',status:text,tooltip:text,headerTooltip:text,rows:[],low:false};
+}
+
 export function createBubble(send){
   const get=id=>document.getElementById(id);
   const card=get('card'),quota=get('quota'),quote=get('saying'),rows=get('rows');
@@ -25,10 +30,13 @@ export function createBubble(send){
     const frame=opacity=>scale?{opacity,scale:.7+.3*opacity}:{opacity};
     transitions.set(el,el.animate([frame(from),frame(to)],{delay,duration,fill:'both',easing:'cubic-bezier(.25,.1,.25,1)'}));
   }
+  // Windows uses the same region for painting and mouse input. Finish the
+  // tails with the cloud so its invisible area cannot swallow late clicks.
+  const closeMs=220;
   function transition(open){
     const quick=open&&mode==='quota';
-    for(const [id,delay,closeDelay] of [['near',0,300],['far',130,200],['cloud',260,100]]){
-      animate(get(id),+!open,+open,open?(quick?delay/5:delay):closeDelay,quick?120:open?200:180,true);
+    for(const [id,delay,closeDelay] of [['near',0,70],['far',130,35],['cloud',260,0]]){
+      animate(get(id),+!open,+open,open?(quick?delay/5:delay):closeDelay,quick?120:open?200:closeMs-closeDelay,true);
     }
     animate(scene,+!open,+open,open?(quick?80:360):0,quick?110:160);
   }
@@ -116,17 +124,24 @@ export function createBubble(send){
         bar.style.width=r.bar+'%';bar.style.background=r.barColor;
         const reset=line.querySelector('.reset');
         reset.textContent=r.resetText;reset.setAttribute('aria-description',r.tooltip||'');
+        if(data.note)reset.hidden=true;
         rows.append(line);
       }
-      if(!rows.childElementCount)rows.textContent=data.status;
+      if(data.note){
+        const note=document.createElement('div');
+        note.className='quota-note';
+        note.textContent=data.note;
+        rows.append(note);
+      }else if(!rows.childElementCount)rows.textContent=data.status;
     }
   }
   function show(data){
+    if(!data&&!mode&&!card.hidden)return;
     clearTimeout(hideTimer);
     if(!data){
       clearTimeout(switchTimer);switchTimer=null;mode=null;
       if(card.hidden){send('card',null);return;}
-      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;placed=null;send('card',null);},510);
+      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;placed=null;send('card',null);},closeMs);
       return;
     }
     const opening=!mode,changing=mode!==data.mode||switchTimer||
@@ -141,6 +156,9 @@ export function createBubble(send){
     }else paint(data);
     return opening?(mode==='quota'?80:360):changing?120:0;
   }
+  // Prepare only the static label. No account, animation or native input
+  // region is requested until the user actually opens the card.
+  paint(loadingQuota());
   card.onclick=e=>send(e.target.closest('#refresh')?'refresh':'next');
   return {place,show};
 }

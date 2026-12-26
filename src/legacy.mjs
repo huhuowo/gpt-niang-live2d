@@ -117,6 +117,57 @@ export function hiddenDetails(parts){
   return gates;
 }
 
+// The fingerprinted Astra rig paints the same face grid through six masks
+// and each upper lash twice. Share only the current draw's positions. Keep
+// separate opacity, clipping, texture, vertex buffers and paint order.
+export function overlayCopies(parts){
+  const sources=new Map(),copies=new Map();
+  const step=(a,b,angle)=>{
+    const t=Math.min(1,Math.max(0,(angle-a)/(b-a)));
+    return t*t*(3-2*t);
+  };
+  const axis=(s,v)=>step(s.fadeInStart,s.fadeInEnd,v)*(1-step(s.fadeOutStart,s.fadeOutEnd,v));
+  const simple=a=>a?.minOpacity===0&&a.maxOpacity===1&&
+    a.fadeInStart<a.fadeInEnd&&a.fadeOutStart<a.fadeOutEnd;
+  for(const p of parts){
+    const m=p.meta,id=m.id;
+    if(!m.visible||p.glued||p.vertexBlends||p.blendOpacity||m.grip||m.drape)continue;
+    const face=p.role==='face_extra'&&id.startsWith('face_blend_');
+    const lash=p.role==='eye_lashes_upper'&&/^eye_[LR]_lashes_upper(_temple)?$/.test(id);
+    if(!face&&!lash)continue;
+    const name=face?'face_blend_nose_tip':id.replace(/_temple$/,'');
+    if(id===name){
+      const source={part:p,frame:-1};
+      sources.set(name,source);
+      copies.set(p,{source});
+      continue;
+    }
+    const ref=sources.get(name),src=ref?.part,fade=m.angleOpacity;
+    if(!src||!simple(fade?.x)||!simple(fade?.y)||src.meta.src!==m.src||
+       (lash&&(src.meta.opacity!==1||src.meta.angleOpacity))||
+       src.basePositions.length!==p.basePositions.length||
+       !src.basePositions.every((n,i)=>n===p.basePositions[i]))continue;
+    copies.set(p,{ref,lash});
+  }
+  let frame=0;
+  return {
+    begin(){frame++;},
+    reuse(p,renderer){
+      const copy=copies.get(p);
+      if(!copy)return false;
+      if(copy.source){copy.source.frame=frame;return false;}
+      if(copy.ref.frame!==frame)return false;
+      const src=copy.ref.part,fade=p.meta.angleOpacity;
+      const x=renderer.fTurnOn?renderer.fAngleXDeg:0,y=renderer.fTurnOn?renderer.fAngleYDeg:0;
+      const opacity=p.meta.opacity*(copy.lash?src.liveOpacity:1);
+      p.liveOpacity=opacity*(axis(fade.x,x)*axis(fade.y,y));
+      p.deformedPositions.set(src.deformedPositions);
+      p.needsDeform=false;p.bufferDirty=true;p.lastMetaOpacity=p.meta.opacity;
+      return true;
+    },
+  };
+}
+
 export function adaptRig(rig){
   const head=rig.head9Axis;
   if(!head||head.deformers||rig.deformers||(!head.parts&&!head.groups))return rig;

@@ -22,7 +22,7 @@ import {drainQuota,readQuota,stopQuota} from './usage.mjs';
 import {harness} from './verify.mjs';
 import {startupControl,hostLifetime,userStartup} from './startup.mjs';
 import {features,panelState,wingRoom,startupMode,restoredSettings,timing,timingKeys} from './settings.mjs';
-import {widgetMenu} from './menu.mjs';
+import {updateSummary,widgetMenu} from './menu.mjs';
 import {createTrayController} from './tray.mjs';
 import {createPanel} from './panel-host.mjs';
 
@@ -727,7 +727,11 @@ function menuCommand(name,value){
     case 'hooks':return shell.openPath(join(root,'docs','HOOKS.zh-CN.md'));
     case 'panel':return panel.open();
     case 'hide':setHidden(!manualHide);break;
-    case 'about':return dialog.showMessageBox({message:who,detail:[credit,'独立实验版 · 非官方同人项目','源自 GPT-Niang · 播放器 banana-live2d-player','代码 AGPL-3.0-only · 素材另计'].join('\n')});
+    case 'about':return dialog.showMessageBox({
+      title:'关于与署名',message:who,
+      detail:[updateSummary(updater,app.getVersion()),credit,'独立实验版 · 非官方同人项目',
+        '源自 GPT-Niang · 播放器 banana-live2d-player','代码 AGPL-3.0-only · 素材另计'].join('\n'),
+    });
     case 'quit':app.quit();break;
   }
 }

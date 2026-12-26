@@ -4,6 +4,21 @@ const percent = value => Math.round(value * 100) + '%';
 const divider = () => ({ type: 'separator' });
 const group = (label, submenu) => ({ label, submenu });
 
+export function updateSummary(updater, installed) {
+  // An updated main.mjs can still be hosted by an older launcher. Its entry
+  // identifies the verified runtime, while app.getVersion() names the base.
+  const version = updater?.version ?? (updater?.external
+    ? /[\\/]\.niang-updates[\\/](\d+\.\d+\.\d+)-[a-f0-9]{64}[\\/]src[\\/]main\.mjs$/.exec(updater.entry)?.[1]
+    : installed);
+  const current = version ? '当前 v' + version : '当前版本未知';
+  const trial = updater?.trial ? '（试运行）' : '';
+  let status = updater?.status ?? '验证模式';
+  if (status === '已关闭') status = '自动更新已关闭';
+  const prefix = 'v' + version + ' · ';
+  if (status.startsWith(prefix)) status = status.slice(prefix.length);
+  return current + trial + ' · ' + status;
+}
+
 // Build a snapshot on each popup. Only the host executes commands or changes settings.
 export function widgetMenu({
   s, who, credit, manualHide, scene, view, isAstra, music, clicksAvailable,
@@ -29,10 +44,6 @@ export function widgetMenu({
   const preview = (label, value) => action(label, 'preview', value);
   const clickSound = { ...toggle('点击音效', 'soundOn', !!(s.soundOn && clicksAvailable)), enabled: !!clicksAvailable };
   const showingQuota = !scene.collapsed && scene.mode === 'quota';
-  const zoom = choices('zoom', [
-    ...(isAstra ? [['默认 · 完整双翼', 0]] : []),
-    ['整个模型', 1], ['半身', 1.94], ['近景', 2.25], ['特写', 2.6],
-  ], isAstra && view.wide ? 0 : view.base ?? s.zoom ?? view.zoom);
 
   const links=[
     toggle('随 Codex 启动','autoStart',s.autoStart!==false),
@@ -56,10 +67,55 @@ export function widgetMenu({
       adjustable('闲置多久下沉','peekIdle',[5,15,30,60,120],v=>v+' 秒'),
     ])
   ]:[];
-  const items=[
-    action('设置与实时占用…', 'panel'),
+  const shortcuts = [
     action(showingQuota ? '收起额度' : '查看额度', 'quota'),
     action('换一句台词', 'quote'),
+  ];
+  const model = group('更换形象', [
+    { label: who || '龙娘 · 实时挂件', toolTip: credit || '', enabled: false },
+    action('导入角色文件…', 'choose', false),
+    action('导入角色目录…', 'choose', true),
+  ]);
+  const quotes = group('自动语录', [
+    toggle('开启自动语录', 'autoQuoteEnabled'),
+    divider(),
+    ...presets('autoQuoteIntervalSeconds', intervals,
+      n => n % 60 ? n + ' 秒' : n / 60 + ' 分钟', s.autoQuoteIntervalSeconds ?? 60),
+  ]);
+  const previews = group('动作预览', [
+    preview('低头思考', 'thinking'), preview('抬头微笑', 'done'),
+    ...(isAstra ? [
+      preview('等待确认', 'waiting'), preview('忙完伸懒腰', 'stretch'),
+      preview('悄悄打招呼', 'invite'), preview('闭眼打盹', 'sleep'),
+    ] : []),
+    preview('恢复跟随', 'idle'),
+    divider(),
+    ...(isAstra && view.wide && view.wingRoom !== false && s.wingMotion !== false ? [preview('展开翅膀', 'wings')] : []),
+    preview('星星眼', 'stars'), preview('眨左眼', 'winkLeft'),
+    preview('眨右眼', 'winkRight'), preview('摸摸头', 'rub'),
+    divider(),
+    action('Codex 联动说明', 'hooks'),
+  ]);
+  const about = action('关于与署名', 'about');
+  const session = [
+    action(manualHide ? '显示挂件' : '隐藏并暂停', 'hide'),
+    action('退出实时挂件', 'quit'),
+  ];
+  // The panel only needs its shortcuts. Avoid creating tray-only submenus on every popup.
+  if (fromPanel) return [
+    ...shortcuts, divider(),
+    group('偏好', [...links, divider(), clickSound, quotes, ...personality]),
+    previews, model, divider(),
+    about, ...session,
+  ];
+
+  const zoom = choices('zoom', [
+    ...(isAstra ? [['默认 · 完整双翼', 0]] : []),
+    ['整个模型', 1], ['半身', 1.94], ['近景', 2.25], ['特写', 2.6],
+  ], isAstra && view.wide ? 0 : view.base ?? s.zoom ?? view.zoom);
+  return [
+    action('设置与实时占用…', 'panel'),
+    ...shortcuts,
     group('更多', [
       action('刷新额度', 'refresh'),
       group('画质与帧率', [
@@ -70,11 +126,7 @@ export function widgetMenu({
         toggle('优先独显（重启挂件生效）', 'preferDiscrete', s.preferDiscrete !== false),
       ]),
       divider(),
-      group('更换形象', [
-        { label: who || '龙娘 · 实时挂件', toolTip: credit || '', enabled: false },
-        action('导入角色文件…', 'choose', false),
-        action('导入角色目录…', 'choose', true),
-      ]),
+      model,
       group('外观设置', [
         sizeMenu('人物大小', 'scale', .8),
         sizeMenu('气泡大小', 'bubbleScale', .6),
@@ -94,12 +146,7 @@ export function widgetMenu({
         toggle('点角色也切换内容', 'bubbleTapAdvance'),
         toggle('随播放音量律动（仅本次）', 'music', music),
       ]),
-      group('自动语录', [
-        toggle('开启自动语录', 'autoQuoteEnabled'),
-        divider(),
-        ...presets('autoQuoteIntervalSeconds', intervals,
-          n => n % 60 ? n + ' 秒' : n / 60 + ' 分钟', s.autoQuoteIntervalSeconds ?? 60),
-      ]),
+      quotes,
       group('显示与位置', [
         ...links,
         ...choices('followHost', [['跟随 Codex 窗口', true], ['整个桌面自由拖动', false]]),
@@ -107,8 +154,8 @@ export function widgetMenu({
         { ...action('沿用旧挂件位置和大小（只读）', 'legacy'), enabled: legacyAvailable },
         action('移到桌面右下角', 'corner'),
       ]),
-      ...personality,
       ...(isAstra?[group('个性化',[
+        ...personality,
         group('动作开关',[
           toggle('跟随鼠标','followMouse'),toggle('闲时张望','glances'),toggle('摸头','rub'),
           toggle('点击表情','touch'),toggle('星星眼','stars'),toggle('展翅','wingMotion'),
@@ -123,35 +170,11 @@ export function widgetMenu({
         {...adjustable('镜头远近','lens',[.75,1,1.15,1.3]),enabled:s.zoom!==1},
         {...adjustable('底部裁切','trim',[0,3,6,15,30,46,50],v=>v+'%'),enabled:s.zoom!==1},
       ])]:[]),
-      group('动作预览', [
-        preview('低头思考', 'thinking'), preview('抬头微笑', 'done'),
-        ...(isAstra ? [
-          preview('等待确认', 'waiting'), preview('忙完伸懒腰', 'stretch'),
-          preview('悄悄打招呼', 'invite'), preview('闭眼打盹', 'sleep'),
-        ] : []),
-        preview('恢复跟随', 'idle'),
-        divider(),
-        ...(isAstra && view.wide && view.wingRoom !== false && s.wingMotion !== false ? [preview('展开翅膀', 'wings')] : []),
-        preview('星星眼', 'stars'), preview('眨左眼', 'winkLeft'),
-        preview('眨右眼', 'winkRight'), preview('摸摸头', 'rub'),
-        divider(),
-        action('Codex 联动说明', 'hooks'),
-      ]),
+      previews,
       divider(),
-      action('关于与署名', 'about'),
+      about,
     ]),
     divider(),
-    action(manualHide ? '显示挂件' : '隐藏并暂停', 'hide'),
-    action('退出实时挂件', 'quit'),
+    ...session,
   ];
-  if(!fromPanel)return items;
-  // Keep routine shortcuts short. Full model and compatibility tools stay
-  // reachable from the tray without adding pages to the settings window.
-  const tools=items[3].submenu;
-  const section=name=>tools.find(entry=>entry.label===name);
-  return [items[1],items[2],divider(),
-    group('偏好',[...links,divider(),clickSound,
-      section('自动语录'),...personality]),
-    section('动作预览'),section('更换形象'),divider(),
-    section('关于与署名'),...items.slice(-2)];
 }
