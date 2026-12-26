@@ -6,17 +6,24 @@ export function createBubble(send){
   const svg=card.querySelector('svg'),shape=svg.querySelector('path');
   const polygon=new Path2D(shape.getAttribute('d'));
   const ctx=document.createElement('canvas').getContext('2d');
+  // Resolve the two quota fonts during setup, before the first tap animation.
+  ctx.font='600 12px "Microsoft YaHei UI",sans-serif';
+  ctx.measureText('剩余额度 ↻');
+  ctx.font='700 24px "Segoe UI",sans-serif';
+  ctx.measureText('100%');
   // A transparent corner must let the application behind the bubble receive the click.
   const outline=new Uint8Array(131*86);
   for(let j=0;j<86;j++)for(let i=0;i<131;i++){
     outline[131*j+i]=+ctx.isPointInPath(polygon,25+i*2,3+j*2);
   }
-  let box,mode,revision,hideTimer,switchTimer;
+  let box,mode,revision,hideTimer,switchTimer,placed;
   const scene=get('scene');
+  const transitions=new WeakMap();
   function animate(el,from,to,delay,duration,scale=false){
-    el.getAnimations().forEach(a=>a.cancel());
+    // Avoid forcing a style flush between each of the four opening animations.
+    transitions.get(el)?.cancel();
     const frame=opacity=>scale?{opacity,scale:.7+.3*opacity}:{opacity};
-    el.animate([frame(from),frame(to)],{delay,duration,fill:'both',easing:'cubic-bezier(.25,.1,.25,1)'});
+    transitions.set(el,el.animate([frame(from),frame(to)],{delay,duration,fill:'both',easing:'cubic-bezier(.25,.1,.25,1)'}));
   }
   function transition(open){
     const quick=open&&mode==='quota';
@@ -28,8 +35,13 @@ export function createBubble(send){
   function place(geometry,notify=true){
     box=geometry;
     if(card.hidden||!box)return;
+    // Drag previews can arrive several times before a new pose is drawn.
+    // Keep the native region and DOM at the last actually displayed position.
+    const key=JSON.stringify(box);
+    if(key===placed)return;
+    placed=key;
     const {x,y,scale,flip,below}=box;
-    Object.assign(card.style,{left:x+'px',top:y+'px',transform:'scale('+scale+')'});
+    card.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
     card.classList.toggle('flip',flip);card.classList.toggle('below',below);
     const stroke=box.dots.length?box.dots[0].ry*2/(3*scale):0;
     for(const [i,d] of box.dots.entries()){
@@ -70,8 +82,13 @@ export function createBubble(send){
     }
     quote.style.fontSize=lo+'px';
   }
+  let paintedQuota=null;
   function paint(data){
     const isQuota=data.mode==='quota';
+    // Restarting the scene extends the timer, even if every row is unchanged.
+    const key=isQuota?JSON.stringify({...data,revision:undefined}):null;
+    if(isQuota&&key===paintedQuota)return;
+    paintedQuota=key;
     quota.hidden=!isQuota;quote.hidden=isQuota;
     if(!isQuota){
       const fit=data.layout;
@@ -109,7 +126,7 @@ export function createBubble(send){
     if(!data){
       clearTimeout(switchTimer);switchTimer=null;mode=null;
       if(card.hidden){send('card',null);return;}
-      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;send('card',null);},510);
+      transition(false);hideTimer=setTimeout(()=>{card.hidden=true;placed=null;send('card',null);},510);
       return;
     }
     const opening=!mode,changing=mode!==data.mode||switchTimer||

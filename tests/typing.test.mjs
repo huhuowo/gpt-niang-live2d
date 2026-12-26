@@ -78,7 +78,7 @@ test('look inward, then at the user, then give the gaze back, including interrup
 });
 
 import {createPeekMotion,peekTarget,createTypingAvoid,quoteInterval} from '../src/interaction.mjs';
-import {docked,dockDrag,initialSettings,locate,providePeek,shiftedGirl,finishGrip,inEditorBand} from '../src/position.mjs';
+import {docked,dockDrag,gripHeight,initialSettings,locate,providePeek,shiftedGirl,finishGrip,inEditorBand} from '../src/position.mjs';
 function fixturePeek(raw={},frame={left:0,right:1420,top:0,bottom:900},grab){
   const saved={...initialSettings({scale:.8,left:600,bottom:0,anchor:'free',...raw}),
     ...features(raw),...raw};
@@ -148,6 +148,23 @@ test('actual focused edit bounds follow sidebars, DPI, and negative monitor orig
     assert(!inEditorBand(null,host,frame,box,geo));
   }
 });
+test('immediate pointer crop beats a stale layout only during capture and shares exact release limits',()=>{
+  const frame={left:-1910,right:-200,top:-9,bottom:983};
+  const first=fixturePeek({peekPinned:true,peekReveal:.43},frame),g=first.geo.girl;
+  for(const z of [.79,1]){
+    const at={cx:first.box.x+g.x+g.width/2,top:first.box.y+g.y+37,z};
+    const m=createPeekMotion();
+    for(const dy of [0,17,24,-116,226,800,-800,12]){
+      const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.43},frame,{at,dx:0,dy});
+      const preview={...geo.peek.drag,y:gripHeight(g,geo.wide,geo.peek.room,37+dy,z)};
+      assert.equal(preview.y,geo.peek.drag.y);
+      geo.peek.drag={...preview,y:preview.y+5};
+      assert.deepEqual(m.frame(100,geo,f,{held:true,preview}).at,preview);
+      assert.deepEqual(m.frame(110,geo,f,{held:false,preview}).at,geo.peek.drag);
+    }
+  }
+});
+
 test('drag through bottom crops continuously, a small lift fine-tunes, a pull opens',()=>{
   const f=fixturePeek({bottom:-11}),g=f.geo.girl;
   const at={cx:f.box.x+g.x+g.width/2,top:f.box.y+g.y,z:1};
@@ -207,6 +224,22 @@ test('pressing again freezes the drawn lift and the quota bubble follows without
     assert.deepEqual(frame(4200),base);
     m.tap(4250);
     assert(frame(4440).y<base.y);
+  }
+});
+
+test('continuous taps settle on the exact crop without a stream of subpixel offsets',()=>{
+  const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.43});
+  const m=createPeekMotion(),base=m.frame(0,geo,f).at;
+  m.tap(10);
+  assert(m.frame(200,geo,f).at.y<base.y);
+  for(let t=210;t<4800;t+=160){
+    m.frame(t,geo,f,{held:true,busy:true});
+    m.tap(t+42);
+    m.frame(t+42,geo,f,{busy:true});
+    const result=m.frame(t+156,geo,f,{busy:true});
+    if(t>3400){
+      assert.deepEqual(result.at,base);assert(!result.moving);
+    }
   }
 });
 

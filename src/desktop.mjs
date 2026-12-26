@@ -308,7 +308,7 @@ export function createWindowLink(){
   const point=Buffer.alloc(16);
   const find=user.func('intptr_t __stdcall FindWindowExW(intptr_t parent, intptr_t after, const char16_t *cls, const char16_t *title)');
   const owner=user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t h, _Out_ uint32_t *pid)');
-  let self=0,host=0,original=0,layout=null,input=0;
+  let self=0,host=0,original=0,layout=null,input=0,inputSurface=0;
   const child=0x40000000,popup=0x80000000,siblings=0x04000000;
   function detach(){
     if(!host)return true;
@@ -318,10 +318,21 @@ export function createWindowLink(){
     }
     set(self,-16,(get(self,-16)&~(child|popup|siblings))|original);
     place(self,0,0,0,0,0,0x237);
-    host=self=input=0;layout=null;
+    // Minimize detaches before hide. The same surface may attach again.
+    host=self=0;layout=null;
     return true;
   }
   function resize({x,y,width,height},r){
+    // Pulling the portrait down normally changes only the canvas crop.
+    // Check the actual HWND too, since Electron may have replayed an offset.
+    if(r&&layout&&layout.w===width&&layout.h===height&&
+       Number(parent(self,1))===host&&rect(self,point)&&
+       point.readInt32LE()===x&&point.readInt32LE(4)===y&&
+       point.readInt32LE(8)===x+width&&point.readInt32LE(12)===y+height&&
+       client(host,point)&&point.readInt32LE()===layout.left&&point.readInt32LE(4)===layout.top){
+      layout.width=r.width;layout.height=r.height;
+      return true;
+    }
     layout=null;
     point.writeInt32LE(x);point.writeInt32LE(y,4);
     if(!host||!client(host,point))return false;
@@ -375,21 +386,32 @@ export function createWindowLink(){
     }
     return restoreOrder(x,y,w,h);
   }
-  // Electron can leave its input child hidden after a parented surface
-  // reappears. Only restore the exact child that was visible before hiding.
+  // Chromium may hide its input child well after the outer surface returns.
+  // Only a visible observation of this exact pair authorizes a repair.
   function ownInput(){
     if(!host||Number(parent(self,1))!==host)return 0;
     const h=Number(find(self,0,'Chrome_RenderWidgetHostHWND',null)),pid=[0];
     return h&&owner(h,pid)&&pid[0]===process.pid&&Number(parent(h,1))===self?h:0;
   }
   function rememberInput(){
+    if(!host)return;
     const h=ownInput();
-    input=h&&(get(h,-16)&0x10000000)?h:0;
+    if(h&&(get(h,-16)&0x10000000)){
+      input=h;inputSurface=self;
+    }else if(!h||input!==h||inputSurface!==self)input=0;
+    else return h; // known pair that has since lost WS_VISIBLE
   }
   function restoreInput(){
-    const h=input;input=0;
-    if(!h||ownInput()!==h||(get(h,-16)&0x10000000))return false;
-    return !!place(h,0,0,0,0,0,0x257); // show without moving, activating or reordering
+    if(!host||!visible(self))return false;
+    const h=rememberInput();
+    if(!h)return false;
+    // If Windows rejected the request, retry on the next visible check.
+    if(!place(h,0,0,0,0,0,0x257))return false;
+    input=0;
+    // The same input may be hidden again before the next visible tick.
+    // Re-arm only after observing an actual visible child on our surface.
+    rememberInput();
+    return true;
   }
   function attach(widget,handle){
     if(handle===host&&host&&Number(parent(self,1))===host)return true;

@@ -8,13 +8,17 @@ const {receive,send,load}=window.pet;
 const bubble=createBubble(send);
 let player,clicks,stage=document.getElementById('pet');
 let geometry,pose;
-function fromPlayer(kind,value){
+function fromPlayer(kind,value,withContour=false){
   if(kind!=='offset')return send(kind,value);
   pose=value;
   // Move both layers before paint. The outline is constant; only the current
   // rectangle needs to accompany the portrait's native hit-test update.
   const card=bubble.place(portraitBubble(geometry,pose),false);
-  send(kind,card?{...value,card}:value);
+  const update=card?{...value,card}:value;
+  // Position both DOM layers now. Only the native hit region needs to wait
+  // for this draw's contour, which may be skipped on a slow frame.
+  if(withContour)return mask=>send(kind,mask?{...update,mask}:update);
+  send(kind,update);
 }
 const fail=e=>send('fault',String(e?.stack||e?.message||e).slice(0,720));
 addEventListener('error',e=>fail(e.error||e.message));

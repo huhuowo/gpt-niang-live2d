@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {animate} from '../src/motion.mjs';
-import {expression} from '../src/expressions.mjs';
+import {expression,winkWarmupAges} from '../src/expressions.mjs';
 import {createActing,createWake} from '../src/behavior.mjs';
-import {createWinkLids} from '../src/character.mjs';
+import {createWinkLids,winkAperture} from '../src/character.mjs';
 import {createTapResponse,gestureDuration} from '../src/attention.mjs';
 
 function frame(resolve,now,action,multiplier=1){
@@ -17,6 +17,21 @@ function frame(resolve,now,action,multiplier=1){
 }
 const tap=(gesture,age)=>animate({gesture,age},{astra:true});
 const idle={pose:{}};
+
+test('startup reaches full closure and resets before the first real eyelid sample',()=>{
+  for(const gesture of ['winkRight','winkLeft']){
+    const resolve=createWinkLids(),side=gesture==='winkRight'?0:1;
+    let lids;
+    for(const age of winkWarmupAges){
+      lids=frame(resolve,age,tap(gesture,age));
+      assert.equal(lids[1-side],1);
+    }
+    assert.equal(lids[side],0);
+    resolve({ParamEyeLOpen:1,ParamEyeROpen:1},null,560);
+    assert.deepEqual(frame(resolve,561,idle),[1,1]);
+    assert.equal(resolve.returning,undefined);
+  }
+});
 
 test('wake opens both lids together from the last visible frame and absorbs only overlapping blinks',()=>{
   for(const fps of [8,20,50,60])for(const start of [0,.32,.85,1])for(const blink of [0,250,610,995]){
@@ -90,7 +105,7 @@ test('rapid same-side and alternating taps let the original wink finish once, ev
         const pair=frame(resolve,t,t<920?tap(first,t):idle,t>=500&&t<=680?0:1);
         assert.equal(pair[1-closed],1);
         const lid=pair[closed];
-        if(t>=160&&t<=460)assert.equal(lid,0);
+        if(t>=190&&t<=460)assert.equal(lid,0);
         if(t>=730)assert.equal(lid,1);
         assert(t<=460?lid<=last:lid>=last);
         last=lid;
@@ -152,6 +167,95 @@ test('a rapid repeat holds the same lid shut and a side change never closes both
         assert(pair[0]+pair[1]>=1-1e-9);
         if(t>=190)assert.deepEqual(pair,[0,1]);
       }
+    }
+  }
+});
+
+test('near-closed Astra winks keep the upper stroke and fade only the visible slit on that side',()=>{
+  for(const side of ['L','R']){
+    const white='eye_'+side+'_sclera',other=side==='L'?'R':'L';
+    for(const meta of [{id:white},{id:'eye_'+side+'_lashes_lower'},{id:'eye_'+side+'_iris',clipBy:white},{id:'eye_'+side+'_highlight_main',clipBy:white}]){
+      for(const open of [0,.1,.19,.2,.21])assert.equal(winkAperture(meta,side,open),0);
+      for(const open of [.62,.75,1,1.2])assert.equal(winkAperture(meta,side,open),1);
+      let prev=0;
+      for(let i=0;i<=100;i++){
+        const alpha=winkAperture(meta,side,i/100);
+        assert(alpha>=prev&&alpha-prev<.085);prev=alpha;
+        assert.equal(winkAperture(meta,other,i/100),1);
+      }
+    }
+    for(const part of ['lashes_upper','lashes_upper_temple','closed','crease']){
+      assert.equal(winkAperture({id:'eye_'+side+'_'+part},side,.19),1);
+    }
+    assert.equal(winkAperture({id:'face_base'},side,.19),1);
+  }
+});
+
+test('the Astra iris appears through a barely visible mask before white, glints and lower lashes',()=>{
+  for(const side of ['L','R']){
+    const base='eye_'+side+'_',white=base+'sclera';
+    const sample=(part,open)=>winkAperture({id:base+part,clipBy:part==='iris'||part==='highlight_main'?white:undefined},side,open);
+    for(const open of [.26,.30,.34]){
+      // Above the player clip threshold, below a bright sclera flash.
+      assert(sample('sclera',open)>.01&&sample('sclera',open)<=.025);
+      assert.equal(sample('lashes_lower',open),0);
+      assert.equal(sample('highlight_main',open),0);
+    }
+    for(const open of [.30,.34,.38,.42,.47,.52,.57]){
+      assert(sample('iris',open)>sample('highlight_main',open));
+      assert(sample('iris',open)>=sample('sclera',open));
+      assert(sample('sclera',open)>sample('lashes_lower',open));
+    }
+    assert(sample('iris',.30)>.06);
+    assert.equal(sample('iris',.47),1);
+    assert.equal(sample('lashes_lower',.38),0);
+  }
+});
+
+test('only the Astra draw pose takes longer to squeeze and release, with no snap at either end',()=>{
+  for(const first of ['winkLeft','winkRight']){
+    const resolve=createWinkLids(),closed=first==='winkRight'?0:1;
+    const side=closed?'R':'L';
+    let before=1;
+    for(let t=0;t<=930;t+=5){
+      const a=tap(first,t),raw=animate({gesture:first,age:t},{astra:false});
+      const generic=a.pose['ParamEye'+side+'Open'];
+      assert.deepEqual(raw.pose,a.pose);
+      const pair=frame(resolve,t,a);
+      assert.equal(pair[1-closed],1);
+      const value=pair[closed];
+      if(t===155){assert.equal(generic,0);assert(value>.08);}
+      if(t===665){assert.equal(generic,1);assert(value<.88);}
+      assert(Math.abs(value-before)<=(t<=460?.04:.028));
+      if(t===190||t===460)assert.equal(value,0);
+      if(t>=730)assert.equal(value,1);
+      assert.equal(a.pose['ParamEye'+side+'Open'],generic);
+      assert.equal(resolve.winking(side),t<920);
+      assert.equal(resolve.returning,undefined);
+      before=value;
+    }
+  }
+});
+
+test('an interrupted wink keeps the outgoing lash line until open, then yields to normal blinks',()=>{
+  for(const first of ['winkLeft','winkRight'])for(const switchSide of [false,true]){
+    const resolve=createWinkLids(),old=first==='winkRight'?'L':'R';
+    const next=old==='L'?'winkLeft':'winkRight',index=old==='L'?0:1;
+    frame(resolve,300,tap(first,300));
+    let previous=0;
+    for(let dt=0;dt<=200;dt+=5){
+      const pair=frame(resolve,310+dt,switchSide?tap(next,dt):idle);
+      assert(pair[index]>=previous&&pair[index]-previous<.043);
+      assert.equal(resolve.winking(old),pair[index]<1);
+      assert.equal(resolve.returning,pair[index]<1?old:undefined);
+      assert(pair[0]+pair[1]>=1-1e-10);
+      previous=pair[index];
+    }
+    assert.equal(previous,1);
+    if(switchSide)for(let dt=210;dt<=930;dt+=10)frame(resolve,310+dt,tap(next,dt));
+    for(const [i,open] of [1,.7,.3,0,.17,.68,1,.5,0,.24,.59,1].entries()){
+      assert.deepEqual(frame(resolve,1250+i*16,idle,open),[open,open]);
+      assert(!resolve.winking('L')&&!resolve.winking('R'));
     }
   }
 });

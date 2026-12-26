@@ -2,9 +2,52 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {bubbleHit} from '../src/bubble-layout.mjs';
+import {createBubble} from '../src/bubble.mjs';
 import {defaultSize,defaultBubbleSize,docked,drag,initialSettings,linkedScale,locate,locationSettings,portraitBubble,providePeek,resized,shiftedGirl,sizePreference} from '../src/position.mjs';
 import {quoteBook} from '../src/quotes.mjs';
 import {expression,moods} from '../src/expressions.mjs';
+
+test('repeated quota taps reuse the painted rows, but refresh and reopening are visible',async t=>{
+  const prior={document:globalThis.document,Path2D:globalThis.Path2D};
+  t.after(()=>{for(const [k,v] of Object.entries(prior)){
+    if(v===undefined)delete globalThis[k];else globalThis[k]=v;
+  }});
+  const nodes=new Map(),events=[];
+  let paints=0,starts=0,cancels=0;
+  function node(){
+    return {style:{},classList:{toggle(){}},getAttribute(){},setAttribute(){},removeAttribute(){},
+      getContext:()=>({isPointInPath:()=>true,measureText(){}}),querySelector:()=>node(),
+      animate(){starts++;return {cancel(){cancels++;}};},replaceChildren(){paints++;},append(){},
+      content:{cloneNode:()=>node()}};
+  }
+  function get(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}
+  globalThis.Path2D=class {};
+  globalThis.document={getElementById:get,createElement:node};
+  get('card').hidden=true;
+  const b=createBubble((kind,value)=>events.push([kind,value?.x]));
+  const box={x:5,y:20,scale:.8,flip:false,below:false,dots:[]};
+  b.place(box);
+  const data={mode:'quota',header:'quota',rows:[{visible:true,bar:65,resetText:'1h'}]};
+  assert.equal(b.show(data),80);
+  for(let revision=1;revision<=24;revision++){
+    assert.equal(b.show({...data,revision}),0);
+    b.place({...box});
+  }
+  assert.equal(paints,1);assert.deepEqual(events,[['card',5]]);
+  assert.deepEqual([starts,cancels],[4,0]);
+  for(const key of ['resetText','bar','tooltip']){
+    data.rows[0][key]=key==='bar'?64:'updated';
+    b.show(data);
+  }
+  assert.equal(paints,4);
+  b.place({...box,x:9});
+  assert.match(get('card').style.transform,/translate\(9px,20px\) scale\(0.8\)/);
+  b.show(null);
+  await new Promise(resolve=>setTimeout(resolve,530));
+  assert.equal(b.show(data),80);
+  assert.deepEqual([starts,cancels],[12,8]);
+  assert.deepEqual(events,[['card',5],['card',9],['card',undefined],['card',9]]);
+});
 
 test('the overlay uses one system arrow for the character, capture, bubble and controls',()=>{
   const css=readFileSync(new URL('../src/style.css',import.meta.url),'utf8');

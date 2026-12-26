@@ -27,6 +27,7 @@ SOFTWARE.
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { win32 as path } from 'node:path';
+import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { identifyPlan, quotaWindowLabel } from '../lib/runtime/plan.mjs';
 
 function failure(error, errorCode = 'UNAVAILABLE', now = Date.now()) {
@@ -130,10 +131,21 @@ export async function installedCodex() {
 }
 
 const active = new Set();
-let generation = 0;
+const quotaWorker = workerData?.kind === 'niang-quota';
+const STOP = 0, CHILD = 1;
+const stopping = () => quotaWorker && Atomics.load(workerData.stop, STOP) !== 0;
+const cancelled = () => failure('额度查询已停止', 'CANCELLED');
+const unavailable = () => failure('无法启动 Codex 额度服务');
+let inflight = null;
+
 export function stopQuota() {
-  generation++;
+  inflight?.cancel();
   for (const cancel of active) cancel();
+}
+
+// The host can finish quitting as soon as the worker has released its child.
+export function drainQuota() {
+  return inflight?.drained ?? null;
 }
 
 // Accept an already-open child for independent protocol testing. Only the
@@ -146,7 +158,7 @@ export function exchangeQuota(child, timeout = 15000, grace = 300) {
       try { child.kill('SIGKILL'); } catch { /* Process already closed. */ }
     };
     function cancel() {
-      finish(failure('额度查询已停止', 'CANCELLED'));
+      finish(cancelled());
       if (!settled) kill();
     }
     function done() {
@@ -181,6 +193,8 @@ export function exchangeQuota(child, timeout = 15000, grace = 300) {
     function disconnected() { finish(failure('Codex 额度连接已断开')); }
     function send(data) {
       if (result || settled) return;
+      // A stop can arrive while CreateProcess is still blocking this worker.
+      if (stopping()) return cancel();
       try { child.stdin.write(JSON.stringify(data) + '\n'); } catch { disconnected(); }
     }
     function receive(line) {
@@ -222,19 +236,77 @@ export function exchangeQuota(child, timeout = 15000, grace = 300) {
   });
 }
 
-let inflight;
-export async function readQuota() {
-  if (!inflight) {
-    const requested = generation;
-    inflight = (async () => {
-      const cli = await installedCodex();
-      if (requested !== generation) return failure('额度查询已停止', 'CANCELLED');
-      if (!cli) return failure('未找到受支持的 Windows 版 Codex，请检查桌面应用安装', 'NOT_INSTALLED');
-      const child = spawn(cli, ['app-server', '--stdio', '-c', 'features.plugins=false'], {
-        shell: false, windowsHide: true, cwd: path.dirname(cli), stdio: ['pipe', 'pipe', 'ignore'],
-      });
-      return exchangeQuota(child);
-    })().catch(() => failure('无法启动 Codex 额度服务')).finally(() => { inflight = undefined; });
+// Package discovery, process creation and protocol parsing share one short-lived
+// worker. Nothing is queried until a real cache miss in the conversation.
+async function queryOnce() {
+  if (stopping()) return cancelled();
+  const cli = await installedCodex();
+  if (!cli) return failure('未找到受支持的 Windows 版 Codex，请检查桌面应用安装', 'NOT_INSTALLED');
+  // Mark ownership before the last stop check. Never terminate the worker
+  // between CreateProcess and the registration of its child cleanup handlers.
+  Atomics.store(workerData.stop, CHILD, 1);
+  try {
+    if (stopping()) return cancelled();
+    const child = spawn(cli, ['app-server', '--stdio', '-c', 'features.plugins=false'], {
+      shell: false, windowsHide: true, cwd: path.dirname(cli), stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    return await exchangeQuota(child);
+  } finally {
+    Atomics.store(workerData.stop, CHILD, 0);
   }
-  return inflight;
+}
+
+if (quotaWorker) {
+  parentPort.once('message', stopQuota);
+  parentPort.once('close', stopQuota);
+  // Only normalized quota fields or fixed messages leave this worker.
+  queryOnce().catch(unavailable).then(result => {
+    parentPort.postMessage(result);
+    parentPort.close();
+  });
+}
+
+function startQuery() {
+  // Messages can interrupt the protocol but not synchronous package/CLI calls.
+  const stop = new Int32Array(new SharedArrayBuffer(8));
+  const worker = new Worker(new URL(import.meta.url), {
+    workerData: { kind: 'niang-quota', stop }, execArgv: [],
+  });
+  // A blocked native launch can outlive the UI deadline. Deliver the error
+  // immediately, but keep this slot occupied until its child and worker exit.
+  const { promise: reading, resolve: reply } = Promise.withResolvers();
+  const { promise: drained, resolve: finish } = Promise.withResolvers();
+  let result, fallback;
+  function cancel(reason = cancelled()) {
+    if (Atomics.exchange(stop, STOP, 1)) return;
+    clearTimeout(deadline);
+    reply(reason);
+    worker.postMessage('stop');
+    // A worker owning a child must run exchangeQuota's bounded cleanup.
+    // Only interrupt a stuck bootstrap or a worker already free of children.
+    fallback = setTimeout(() => {
+      if (!Atomics.load(stop, CHILD)) worker.terminate().catch(() => {});
+    }, 1500);
+  }
+  // Bound startup as well as the protocol's own 15-second response timer.
+  const deadline = setTimeout(() => cancel(failure('查询超时，请稍后重试', 'TIMEOUT')), 20000);
+  worker.once('message', value => { result = value; });
+  worker.on('error', () => { result = unavailable(); });
+  worker.once('exit', code => {
+    clearTimeout(deadline);
+    clearTimeout(fallback);
+    inflight = null;
+    reply(code === 0 && result ? result : unavailable());
+    finish();
+  });
+  return { reading, drained, cancel };
+}
+
+export function readQuota() {
+  try {
+    inflight ??= startQuery();
+    return inflight.reading;
+  } catch {
+    return Promise.resolve(unavailable());
+  }
 }

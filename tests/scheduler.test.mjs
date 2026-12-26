@@ -113,6 +113,25 @@ test('a clamped browser timer can borrow spare time from the next frame without 
   assert(Math.abs(t-10000)<=1);
 });
 
+test('brief heavy draws keep yielding, sustained pressure backs off at either limit',()=>{
+  for(const frameLimit of [50,60]){
+    const clock=createScheduler(),period=1000/frameLimit;
+    let t=0;
+    for(const gap of [3,3,3,8,8]){
+      const {late}=clock.begin(t,{frameLimit});
+      close(late,0);
+      const end=t+period+7;
+      close(clock.delay(end),gap);
+      t=end+gap;
+    }
+    clock.begin(t,{frameLimit});
+    t+=period;
+    clock.delay(t-period+3);
+    clock.begin(t,{frameLimit});
+    close(clock.delay(t+period+7),3);
+  }
+});
+
 test('sustained misses back off until a frame meets its deadline',()=>{
   const clock=createScheduler();
   clock.begin(0);

@@ -1,10 +1,10 @@
 // The caller owns the timer. All timestamps are monotonic milliseconds.
 export function createScheduler() {
-  let previous = null, due = null, rate = 0, missed = false;
+  let previous = null, due = null, rate = 0, misses = 0;
 
   function reset() {
     previous = due = null;
-    rate = 0;missed = false;
+    rate = 0;misses = 0;
   }
 
   function begin(now, { running = true, frameLimit = 60, motionAgeMs = 0 } = {}) {
@@ -22,7 +22,7 @@ export function createScheduler() {
     const elapsed = previous === null ? period : now - previous;
     const dt = Math.max(1, Math.min(elapsed, 25)) / 1000;
     previous = now;
-    if(rate!==hz)missed=false;
+    if(rate!==hz)misses=0;
     rate = hz;
     // A timed pose can fall behind its expression on a slow renderer. Only
     // the player's motion may catch up, never input or the sleep timer.
@@ -43,11 +43,14 @@ export function createScheduler() {
       // Nested Chromium timers can take 4 ms even for a requested 1 ms.
       // Keep the original phase for a small miss when the next frame can
       // absorb it. A second consecutive miss still yields and rebases.
-      if(!missed&&overrun<=150/rate){missed=true;return 1;}
-      const gap = missed ? 8 : 3;
+      misses++;
+      if(misses===1&&overrun<=150/rate)return 1;
+      // A short run of slightly heavy frames is common on the first tap.
+      // Yield without adding half a frame of idle time to each one. Retain
+      // the longer pause for sustained overload or a second severe stall.
+      const gap = misses>3 || (misses>1&&overrun>=1000/rate) ? 8 : 3;
       due = finished + (overrun > 250 / rate ? gap : 1);
-      missed = true;
-    } else missed = false;
+    } else misses = 0;
     return Math.max(1, due - finished);
   }
 

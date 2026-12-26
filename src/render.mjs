@@ -4,12 +4,12 @@ const {createPlayer,parseRigManifest,Live2DWebGLRenderer,createDefaultParams,cre
 import {alphaTexture,createContour} from './contour.mjs';
 import {pacing} from './pacing.mjs';
 import {animate,astraTextureLimits,budgets,resolution} from './motion.mjs';
-import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,createWinkLids} from './character.mjs';
+import {profileFor,region,onScreen,proportions,trimmedView,blinkLine,winkAperture,createWinkLids} from './character.mjs';
 import {arrivalGaze,createActing,createPursuit,createSway,createWings,createWake,drowsy} from './behavior.mjs';
 import {createCompanionship} from './companionship.mjs';
 import {createScheduler} from './scheduler.mjs';
-import {createPeekFace} from './expressions.mjs';
-import {portraitBubble,shiftedGirl} from './position.mjs';
+import {createPeekFace,winkWarmupAges} from './expressions.mjs';
+import {gripHeight,portraitBubble,shiftedGirl} from './position.mjs';
 import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
 import {gestureDuration,createAttention,createTapResponse} from './attention.mjs';
 import {adaptRig,desktopMesh,hiddenUntilPitch} from './legacy.mjs';
@@ -23,14 +23,14 @@ const clock=createScheduler(),visit=createVisit(),companion=createCompanionship(
 const typing=createTypingLook(),wake=createWake(),face=createPeekFace();
 let peek=createPeekMotion();
 let shift,nextAccent=0,accentUntil=-Infinity,readingFromBelow=false;
-function placePortrait(now,sleep){
+function placePortrait(now,sleep,withContour=false){
   const p=geometry.peek;
   if(!p&&!shift&&!peek.resting)return;
   const busy=bench&&!data.testVisit||state!=='idle'||typing.active||gesture||acting.pending||cardLook||
     invite||now-starAt<2100||now-wingAt<1650||
     cursor.inside||cursor.blocked||doze>=.35||wake.remaining(now)>0;
   const accent=now<expressUntil||now<accentUntil;
-  const {at,moving,cue,resting,temporary}=peek.frame(now,geometry,features,{held:!!drag,busy,sleep,accent});
+  const {at,moving,cue,resting,temporary}=peek.frame(now,geometry,features,{held:!!drag,preview:drag?.preview,busy,sleep,accent});
   if(cue&&features.companion&&!sleep){
     // A small upward glance and a smile, without a second random gesture.
     const style=temporary?{...features,expressionChance:0}:features;
@@ -45,7 +45,7 @@ function placePortrait(now,sleep){
   stage.style.clipPath=crop>0?'inset(0 0 '+crop+'px)':'';
   stage.style.transformOrigin='top center';
   stage.style.transform=visible?'translate('+at.x+'px,'+at.y+'px) scale('+at.z+')':'';
-  send('offset',{...at,moving,resting,temporary});
+  return send('offset',{...at,moving,resting,temporary},withContour);
 }
 let disposed=false,features,expressUntil=-Infinity,cardLook=null,quotaAt=-Infinity,doze=0;
 let startedWork=null,stretch=false,turnAt=-Infinity,lastBurst=-Infinity,invite=null;
@@ -72,7 +72,7 @@ class SourceRenderer extends Live2DWebGLRenderer{
     const nativeY=super.shutLineY(left,x,open);
     if(!profile.actions.astra||!this.fLashBend||open>=1)return nativeY;
     const smile=left?this.fSmileL:this.fSmileR;
-    const winking=eyeIntent?.wink?.side===(left?'L':'R');
+    const winking=resolveLids.winking(left?'L':'R');
     return blinkLine(nativeY,this.lidYAt(left,x,true),smile,winking);
   }
   deformPart(part,params,anchors,dst=part.deformedPositions){
@@ -86,6 +86,12 @@ class SourceRenderer extends Live2DWebGLRenderer{
     }
     const start=data.detail?performance.now():0;
     super.deformPart(part,params,anchors,dst);
+    const side=eyeIntent?.wink?.side;
+    const old=resolveLids.returning;
+    if((side||old)&&profile.actions.astra&&dst===part.deformedPositions){
+      if(side)part.liveOpacity*=winkAperture(part.meta,side,side==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
+      if(old)part.liveOpacity*=winkAperture(part.meta,old,old==='L'?params.ParamEyeLOpen:params.ParamEyeROpen);
+    }
     if(data.detail)meshTime+=performance.now()-start;
     if(geometry.wingRoom&&profile.actions.astra)wings.pose(part,dst);
   }
@@ -133,7 +139,8 @@ function layout(box){
   height=Math.round(width*girl.height/girl.width);
   if(queue&&(queue.size!==width||queue.rows!==height))cancelRead();
   if(player&&resized)player.setView(profile.view);
-  Object.assign(stage.style,{left:girl.x+'px',top:girl.y+'px',width:girl.width+'px',height:girl.height+'px'});
+  if(resized||stage.style.left!==girl.x+'px'||stage.style.top!==girl.y+'px')
+    Object.assign(stage.style,{left:girl.x+'px',top:girl.y+'px',width:girl.width+'px',height:girl.height+'px'});
   // The normalized mask is independent of uniform character scaling.
   if(newView||!player)lastMask=-Infinity;
 }
@@ -239,7 +246,10 @@ function draw(){
     else goal=arrivalGaze(cursor,now-arrived);
   }
   const sleeping=state==='sleep',target=pursue(sleeping?origin:goal,dt);
-  if(profile.actions.astra)placePortrait(now,sleeping);
+  // A crop change and a new silhouette for this draw need one native shape.
+  // Leave grip previews, startup and off-cycle changes synchronous.
+  const combine=ready&&contour&&!drag&&!bench&&!snapshot&&now-lastMask>=110;
+  const finishOffset=profile.actions.astra&&placePortrait(now,sleeping,combine);
   const action=animate({state,elapsed,gesture,age:now-gestureAt,...target,pulse:sleeping?0:pulse},profile.actions);
   const reaction=acting.apply(action,now);
   const checking=state==='idle'&&features.quotaLook&&cardLook?.mode==='quota'&&!gesture&&
@@ -306,14 +316,18 @@ function draw(){
   if(bench){motionMs+=motionDt*1000;steps.push(drawn-beforeStep);waits.push(late);if(lastFrame)intervals.push(drawn-lastFrame);lastFrame=drawn;}
   // Astra's CPU contour is available before we first show the window.
   // Only screenshot checks need a synchronous readback as a reference.
+  let frameMask;
   if(snapshot||lastMask<0&&!contour)silhouette(now);
   else if(contour&&(cursor.inside||lastMask<0||(!bench&&now-lastMask>=125))){
     // A late draw takes priority. Keep the previous hit map for at most one more short interval.
     if(now-lastMask>=110&&(lastMask<0||drawn-now<1000/hz-4||now-lastMask>=165)){
-      send('mask',contour(trimmedView(profile.view,height/width),height/width));
+      const alpha=contour(trimmedView(profile.view,height/width),height/width);
+      if(finishOffset)frameMask=alpha;
+      else send('mask',alpha);
       lastMask=now;if(bench)asyncMasks++;
     }
   }else if(cursor.inside&&!queue?.sync)hoverMask(now,false);
+  if(finishOffset)finishOffset(frameMask);
   if(bench)masks.push(beforeStep-now+performance.now()-drawn);
   if(snapshot){
     const eyes=onScreen(player.renderer,profile);
@@ -377,9 +391,11 @@ async function checkPixels(){
 function update(kind,value){
   if(bench&&kind==='pixels'){checkPixels().catch(fail);return;}
   if(kind==='config'){
+    if(value.peek?.drag&&!drag)return;
     if(!value.wingRoom)wingAt=-Infinity;
     turnAt=-Infinity;sway.reset();visit.reset();
     layout(value);
+    if(drag?.moved&&value.peek?.drag)previewGrip();
   }
   if(kind==='features'){
     if(value.frameLimit!==features.frameLimit)stamp=0;
@@ -530,8 +546,23 @@ window.addEventListener('pointerdown',e=>{
   const part=features.touch?region(onScreen(player.renderer,profile),
     (e.clientX-box.left)/box.width,(e.clientY-box.top)/box.width):'cheek';
   drag={x:e.screenX,y:e.screenY,moved:false,id:e.pointerId,part};
+  if(geometry.peek)drag.crop={room:geometry.peek.room,width:geometry.girl.width,
+    height:geometry.girl.height,y:shift?.y??0,z:shift?.z??1};
   send('press');
 },listen);
+function previewGrip(){
+  const {girl,peek:p,wide}=geometry,c=drag.crop;
+  // Only the vertical crop lives entirely inside the canvas. A changed
+  // host, scale or clip always hands control back to the native layout.
+  if(!c||!p||p.nativeGrip||c.room!==p.room||c.width!==girl.width||c.height!==girl.height){
+    drag.crop=drag.preview=null;
+    if(p?.drag)placePortrait(performance.now(),false);
+    return;
+  }
+  const y=gripHeight(girl,wide,p.room,c.y+drag.dy,c.z);
+  drag.preview={x:p.drag?.x??shift?.x??0,y,z:c.z};
+  placePortrait(performance.now(),false);
+}
 function moveGrip(e){
   if(!drag||drag.id!==e.pointerId)return;
   if(e.type==='pointermove'&&e.pointerType==='mouse'&&!(e.buttons&1))return cancelGrip();
@@ -539,7 +570,8 @@ function moveGrip(e){
   if(!drag.moved&&Math.hypot(dx,dy)<4)return;
   if(drag.dx===dx&&drag.dy===dy)return;
   drag.moved=true;drag.dx=dx;drag.dy=dy;
-  send('drag',{dx,dy});
+  send('drag',{dx,dy,crop:!!drag.crop});
+  if(drag.crop)previewGrip();
 }
 window.addEventListener('pointermove',moveGrip,listen);
 function finish(e){
@@ -547,7 +579,10 @@ function finish(e){
   if(e.type!=='pointerup'||e.button!==0)return cancelGrip();
   // A coalesced move can leave the final screen coordinate only on pointerup.
   moveGrip(e);
-  const {moved,part}=drag;drag=null;
+  const {moved,part,preview}=drag;drag=null;
+  // The first movement may arrive only with pointerup. Hold that exact
+  // pose until the main process replaces it with the committed layout.
+  if(preview&&geometry.peek)geometry.peek.drag=preview;
   if(moved)peek.resume(performance.now());
   else peek.tap(performance.now());
   send('release',moved?null:part);
@@ -617,6 +652,23 @@ async function start(){
     for(const key of Object.keys(images))delete images[key];
   }
   if(!player.getManifest()?.parts.length)throw Error('empty model');
+  if(astra&&mode==='full'){
+    // Run the neutral mesh and a full eye closure before the first visible
+    // draw. Stay in this task: never present a sample, advance physics, count
+    // a frame or send input regions for these poses.
+    const base=player.getParams(),options=createDefaultRenderOptions();
+    const now=performance.now();
+    for(let i=0;i<5;i++){
+      player.renderer.render({...base,ParamAngleX:i*.05,ParamAngleY:i*.08},
+        {...options,timeSec:(now-680+i)/1000});
+    }
+    for(const age of winkWarmupAges){
+      eyeIntent=animate({gesture:'winkRight',age,state:'idle'},profile.actions);
+      player.renderer.render({...base,...eyeIntent.pose},{...options,timeSec:(now-560+age)/1000});
+    }
+    eyeIntent=null;
+    resolveLids(base,null,now);
+  }
   running=true;clock.reset();draw();
 }
 start().catch(fail);

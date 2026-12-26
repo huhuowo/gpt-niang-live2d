@@ -18,7 +18,7 @@ import {cue,createTypingActivity,createTypingAvoid,quoteInterval} from './intera
 import {createNap,createReturnGreeting} from './behavior.mjs';
 import {inspectSource,loadPack} from './packs.mjs';
 import {watchSignals} from './signals.mjs';
-import {readQuota,stopQuota} from './usage.mjs';
+import {drainQuota,readQuota,stopQuota} from './usage.mjs';
 import {harness} from './verify.mjs';
 import {startupControl,hostLifetime,userStartup} from './startup.mjs';
 import {features,panelState,wingRoom,startupMode,restoredSettings,timing,timingKeys} from './settings.mjs';
@@ -36,8 +36,15 @@ app.setAppUserModelId('Niang.Motion.Lab');
 app.setName('Niang Motion Lab');
 if(!app.hasSingleInstanceLock()&&!app.requestSingleInstanceLock())app.exit();
 const automatic=!bench&&process.argv.includes('--autostart');
+let draining=false,reopen;
 app.on('second-instance',(_event,args)=>{
-  if(bench||args.includes('--autostart')||!alive())return;
+  if(bench)return;
+  if(draining){
+    if(!args.includes('--autostart'))reopen='manual';
+    else if(s.autoStart)reopen??='auto';
+    return;
+  }
+  if(args.includes('--autostart')||!alive())return;
   setHidden(false);
   panel.open();
 });
@@ -194,9 +201,16 @@ function configureNap(){
 function snooze(){
   nap.sleep();excitement.reset();stroke.reset();send('state','sleep');
 }
-let lastQuote=-1,nextQuoteAt=0;
+let lastQuote=-1,nextQuoteAt=0,lastQuota=null;
 function publish(data){
-  if(data?.mode==='quota')data={...data,revision:scene.revision};
+  if(data?.mode==='quota'){
+    data={...data,revision:scene.revision};
+    // The scene has already extended its deadline. A repeat with the
+    // same revision and identical rows does not need another renderer IPC.
+    const key=JSON.stringify(data);
+    if(!bench&&lastQuota===key)return;
+    lastQuota=key;
+  }else lastQuota=null;
   if(data?.mode==='quote'){
     data={...data,layout:quoteLayouts.get(data.text),revision:scene.revision};
     if(lastQuote!==scene.revision){
@@ -309,23 +323,33 @@ function position(){
   Object.assign(next.geometry,{wide,zoom,wingRoom:wide&&wingRoom(effective)});
   if(!bench&&isAstra&&s.followHost&&effective.zoom!==1)
     providePeek(next,frame,s,press?.grab);
-  const b=win.getBounds();
+  if(press?.relayout&&next.geometry.peek?.drag)next.geometry.peek.nativeGrip=true;
   if(link?.host){
     if(!link.resize(screen.dipToScreenRect(null,next.bounds),hostRect)){
       rejectedHost=activeHandle;
       if(link.detach())win.setBounds(next.bounds,false);
     }
     lastBounds=surfaceBounds();
-  }else if(Object.keys(b).some(k=>Math.abs(b[k]-next.bounds[k])>=1)){
-    win.setBounds(next.bounds,false);
-    lastBounds=win.getBounds();
-  }else lastBounds=b;
+  }else{
+    const b=win.getBounds();
+    if(Object.keys(b).some(k=>Math.abs(b[k]-next.bounds[k])>=1)){
+      win.setBounds(next.bounds,false);
+      lastBounds=win.getBounds();
+    }else lastBounds=b;
+  }
   translate=link?.host?null:desktop.trackWidget(win,activeHandle,hostRect);
+  const previous=geo;
   geo=next.geometry;
   const value=JSON.stringify(geo);
   if(lastConfig!==value){
     lastConfig=value;
-    if(ready){send('config',geo);updateRegion();}
+    if(ready){
+      send('config',geo);
+      // A crop-only drag changes the hit map when the new offset is drawn.
+      const a=previous?.girl,b=geo.girl;
+      if(!press?.grab||!a||a.x!==b.x||a.y!==b.y||a.width!==b.width||a.height!==b.height||
+         previous.peek?.room!==geo.peek?.room)updateRegion();
+    }
   }
 }
 function setHidden(value){
@@ -350,6 +374,7 @@ function syncWindow(){
   if(visible===draw&&win.isVisible()===visible){
     if(visible&&s.followHost)alignLayer();
     if(visible&&link?.restore(!!press))lastBounds=surfaceBounds();
+    if(visible)link?.restoreInput();
     return;
   }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
@@ -369,7 +394,7 @@ function syncWindow(){
      !nap.asleep&&lastDoze<12&&work==='idle'&&!previewUntil&&scene.collapsed&&!panel.sampling))))send('invite');
   timer=visible?setTimeout(poll,14):null;
 }
-let lastShape='',regionReady=false,nearPanel=false,preparedAt=-Infinity;
+let lastShape='',regionReady=false,nearPanel=false,preparedAt=-Infinity,prepareAfter=0;
 function updateRegion(){
   if(bench||!alive()||!draw||!geo||!mask||!ready)return;
   const g=offset?shiftedGirl(geo.girl,offset):geo.girl;
@@ -400,6 +425,9 @@ function checkPointer(){
     stroke.reset();excitement.reset();headEntered=false;lastCursor='';
     return link?.host?25:7;
   }
+  if(offset?.moving&&regionReady&&!ignore&&performance.now()<prepareAfter){
+    stroke.reset();excitement.reset();headEntered=false;lastCursor='';return 14;
+  }
   const p=screen.getCursorScreenPoint(),box=lastBounds??surfaceBounds();
   const x=p.x-box.x,y=p.y-box.y,at=pointAt(x,y,offset?shiftedGirl(geo.girl,offset):geo.girl,isAstra&&s.zoom!==1?geo:null);
   const overCard=bubbleHit(card,x,y);
@@ -409,7 +437,8 @@ function checkPointer(){
   // Approach primes the panel. Keep it ready for a later right click while
   // actually hovering over her, not just while typing beside the widget.
   const near=x>=-70&&x<=box.width+70&&y>=geo.girl.y-60&&y<=box.height+30;
-  if(near&&(!nearPanel||solid&&now-preparedAt>=5000)&&
+  if(near&&!nearPanel)prepareAfter=Math.max(prepareAfter,now+240);
+  if(near&&now>=prepareAfter&&(preparedAt<prepareAfter||solid&&now-preparedAt>=5000)&&
      (!s.followHost||desktop.foregroundIs(activeHandle))){
     panel.prepare();preparedAt=now;
   }
@@ -453,7 +482,10 @@ function tick(){
        prev.top!==frame.top||prev.bottom!==frame.bottom;
     // A held click can span a host resize. The next tick already sees the
     // new frame, so remember to settle the bottom edge on up or cancel.
-    if(press&&changed)press.relayout=true;
+    if(press&&changed){
+      press.relayout=true;
+      if(press.grab&&!hostHidden)position();
+    }
     if(!hostHidden&&!press&&(!lastBounds||changed)){
       if(changed&&activeHandle&&draw)movingUntil=performance.now()+140;
       moveWithHost();
@@ -739,6 +771,7 @@ ipcMain.on('event',async(e,k,v)=>{
   }
   if(bench)test.receive(k,v);
   if(k==='offset'&&ready&&Number.isFinite(v?.x)&&Number.isFinite(v.y)&&v.z>0&&v.z<=1){
+    if(v.mask?.length===10816)mask=v.mask;
     if(!!v.resting!==!!offset?.resting)nextQuoteAt=0;
     offset=v.x||v.y||v.z!==1||v.moving?v:undefined;
     if(card&&v.card)card={...v.card,outline:card.outline};
@@ -748,6 +781,7 @@ ipcMain.on('event',async(e,k,v)=>{
   if(k==='mask'&&v?.length===10816){mask=v;updateRegion();checkPointer();}
   if(k==='card'){card=v;updateRegion();checkPointer();}
   if(k==='ready'){
+    lastQuota=null;
     adapter=/^(?:NVIDIA|Intel|AMD|SwiftShader|(?:RTX|GTX)\s+\d{4})$/i.test(v.adapter)?v.adapter:'';
     loading=false;ready=true;lastGood=s.model;panel.change();
     if(bench){
@@ -817,6 +851,13 @@ ipcMain.on('event',async(e,k,v)=>{
   }
   if(k==='drag'&&press&&Number.isFinite(v.dx)&&Number.isFinite(v.dy)){
     const {at}=press;
+    // A pure vertical preview stays on the current surface. Keep the latest
+    // pointer sample for the release without sending it back to its source.
+    if(at&&v.crop===true&&!press.relayout&&press.grab?.dx===v.dx&&geo.peek?.drag){
+      press.grab.dy=v.dy;press.cropPending=true;
+      return;
+    }
+    press.cropPending=false;
     if(at){press.grab={at,dx:v.dx,dy:v.dy};avoid.clear();}
     // Screen coordinates stay stable when the child HWND switches sides.
     const wide=view().wide;
@@ -828,9 +869,13 @@ ipcMain.on('event',async(e,k,v)=>{
     position();
   }
   if(k==='release'&&press){
+    // Pointer polling pauses during a press. Let the release animation finish
+    // before starting a settings renderer. A real right click still opens it now.
+    prepareAfter=performance.now()+1200;
     // The capture overlay may be up before the next visibility poll.
     if(desktop.otherFullscreen(win))return cancelPress();
     const justWoke=press.wakingPress,rebase=!!press.grab||!!press.relayout;
+    if(press.cropPending)position();
     if(press.placement)Object.assign(s,press.placement);
     if(press.grab&&geo.peek?.drag)Object.assign(s,finishGrip(geo,press.grab,press.origin));
     press=null;
@@ -900,7 +945,25 @@ function createSurface(){
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.setIgnoreMouseEvents(true,{forward:true});
 }
-app.on('before-quit',shutdown);
+app.on('before-quit',event=>{
+  const pending=drainQuota();
+  if(!pending)return shutdown();
+  event.preventDefault();
+  if(draining)return;
+  draining=true;
+  if(alive())win.hide();
+  shutdown();
+  // The worker bounds its own cleanup. Don't abandon a child while Windows
+  // is still returning its handle. Only trust our own launch arguments.
+  pending.then(()=>{
+    if(reopen){
+      const args=process.argv.slice(1).filter(v=>v!=='--autostart');
+      if(reopen==='auto')args.push('--autostart');
+      app.relaunch({args});
+    }
+    app.quit();
+  });
+});
 app.on('window-all-closed',()=>{if(!rebuilding)app.quit();});
 app.whenReady().then(async()=>{
   if(automatic){

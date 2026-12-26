@@ -245,16 +245,17 @@ export function createPeekMotion(random=Math.random){
   function resume(now){lastTouch=now;cancelLook();}
   function avoid(value,now){avoiding=value;resume(now);}
   function tap(now){if(resting&&taps.begin(now,640,lift===0))bump=now;}
-  function frame(now,geo,f,{held=false,busy=false,sleep=false,accent=false}={}){
+  function frame(now,geo,f,{held=false,preview,busy=false,sleep=false,accent=false}={}){
     lastTouch??=now;
     const p=geo.peek;
     const eye=geo.wide?.31:.37;
     const curious=p?.pinned&&p.reveal<=eye-.01&&f.companion&&!avoiding&&
       !held&&!p.drag&&!busy&&!sleep&&now-bump>=640;
     if(!curious)cancelLook();
-    if(p?.drag){
+    const grip=held&&preview||p?.drag;
+    if(grip){
       temporary=false;
-      at=source=to=p.drag;duration=0;bump=-Infinity;lift=heldLift=0;taps.reset();gripped=true;
+      at=source=to=grip;duration=0;bump=-Infinity;lift=heldLift=0;taps.reset();gripped=true;
       return {at,moving:false,resting};
     }
     if(held){
@@ -312,6 +313,8 @@ export function createPeekMotion(random=Math.random){
     releasedAt??=now;
     const impulse=age<640?Math.min(7,geo.girl.width*.029)*pulse(age,190,255,640):0;
     lift=Math.min(at.y,Math.max(impulse,heldLift*ease(1-(now-releasedAt)/260)));
+    // A new press can sample the tail of the previous one repeatedly.
+    if(!impulse&&lift<.04)lift=0;
     if(lift>0)return {at:{...at,y:at.y-lift},moving:true,resting,cue,temporary:true};
     return {at,moving:t<1,resting,cue,temporary};
   }

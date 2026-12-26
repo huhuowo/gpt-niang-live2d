@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { exchangeQuota, normalizeLimits, officialCliPath, stopQuota } from '../src/usage.mjs';
 import { formatQuota } from '../lib/src/core/quota.mjs';
@@ -127,4 +128,156 @@ test('shutdown closes an in-progress child and removes its exit handler', async 
   assert.equal((await reading).errorCode, 'CANCELLED');
   assert.ok(server.closed);
   assert.equal(process.listenerCount('exit'), before);
+});
+
+// Run the actual module in a real Node worker, with neither a CLI launcher
+// nor package discovery present in the test copy. No production override.
+async function isolatedReader(mode) {
+  const plan = new URL('../lib/runtime/plan.mjs', import.meta.url);
+  const source = readFileSync(new URL('../src/usage.mjs', import.meta.url), 'utf8')
+    .replace("import { spawn } from 'node:child_process';",
+      "import { EventEmitter } from 'node:events'; import { PassThrough } from 'node:stream';")
+    .replace("'../lib/runtime/plan.mjs'", JSON.stringify(plan.href))
+    .replace("kind: 'niang-quota', stop", "kind: 'niang-quota', stop, probe")
+    .replace('}, 1500);', '}, 25);')
+    .replace(/export async function installedCodex\(\) \{[\s\S]*?\n\}/, `
+      const mode = ${JSON.stringify(mode)};
+      export const probe = workerData?.probe ?? new Int32Array(new SharedArrayBuffer(20));
+      ${fakeServer.toString()}
+      if (workerData?.probe && mode === 'startup') Atomics.wait(probe, 1, 0, 3000);
+      function pause(stage) {
+        if (mode !== stage) return;
+        Atomics.store(probe, 0, 1);
+        Atomics.notify(probe, 0);
+        if (stage === 'discover' || stage === 'spawn') Atomics.wait(probe, 1, 0, 3000);
+      }
+      async function installedCodex() {
+        pause('discover');
+        if (mode === 'stuck') {
+          pause('stuck');
+          Atomics.wait(probe, 1, 0, 3000);
+        }
+        if (mode === 'missing') return null;
+        if (mode === 'crash') queueMicrotask(() => { throw Error('private-worker-detail'); });
+        return 'fake';
+      }
+      function spawn() {
+        Atomics.add(probe, 2, 1);
+        if (mode === 'throw') throw Error('private-worker-detail');
+        pause('spawn');
+        const child = fakeServer({hang: mode !== 'ok'});
+        child.on('close', () => Atomics.add(probe, 4, 1));
+        child.stdin.on('data', line => {
+          Atomics.add(probe, 3, 1);
+          pause('handshake');
+          if (mode === 'handshake') return;
+          const {id} = JSON.parse(line);
+          if (id === 1) child.reply({id, result:{}});
+          if (id === 2) child.reply({id, result:{private:'omit-me', rateLimits:${JSON.stringify(sample)}}});
+        });
+        child.stdin.on('finish', () => pause('closing'));
+        return child;
+      }
+    `);
+  assert.doesNotMatch(source, /node:child_process|import\('koffi'\)|GetPackagesByPackageFamily/);
+  assert.match(source, /stop, probe/);
+  assert.match(source, /\}, 25\);/);
+  return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+}
+
+test('one worker per in-flight read returns only normalized status and drains on exit', async () => {
+  const reader = await isolatedReader('ok');
+  assert.equal(reader.drainQuota(), null);
+  const first = reader.readQuota();
+  assert.equal(reader.readQuota(), first);
+  const drain = reader.drainQuota();
+  assert.ok(drain instanceof Promise);
+  const result = await first;
+  assert.equal(result.ok, true);
+  assert.equal(result.windows[0].remaining, 75);
+  assert.doesNotMatch(JSON.stringify(result), /omit-me/);
+  await drain;
+  assert.equal(reader.drainQuota(), null);
+  assert.deepEqual([...reader.probe.slice(2,5)], [1,3,1]);
+  assert.equal((await reader.readQuota()).ok, true);
+  assert.deepEqual([...reader.probe.slice(2,5)], [2,6,2]);
+});
+
+test('cancellation reaches startup, discovery, blocked spawn, handshake and pending close', async () => {
+  for (const [stage, counts] of [
+    ['startup',[0,0,0]], ['discover',[0,0,0]], ['spawn',[1,0,1]],
+    ['handshake',[1,1,1]], ['closing',[1,3,1]],
+  ]) {
+    const reader = await isolatedReader(stage);
+    const reading = reader.readQuota(), drain = reader.drainQuota();
+    if (stage !== 'startup') {
+      const value = await Atomics.waitAsync(reader.probe, 0, 0, 3000).value;
+      assert.notEqual(value, 'timed-out', stage);
+    }
+    reader.stopQuota(); reader.stopQuota();
+    assert.equal(reader.drainQuota(), drain);
+    assert.equal((await Promise.race([reading, null]))?.errorCode, 'CANCELLED', stage);
+    // Even after the fallback timer, a slow CreateProcess must get a chance
+    // to close the returned child without ever sending an initialize request.
+    if (stage === 'spawn') await new Promise(resolve => setTimeout(resolve, 70));
+    Atomics.store(reader.probe, 1, 1);
+    Atomics.notify(reader.probe, 1);
+    assert.equal((await reading).errorCode, 'CANCELLED', stage);
+    await drain;
+    assert.equal(reader.drainQuota(), null);
+    assert.deepEqual([...reader.probe.slice(2,5)], counts, stage);
+  }
+});
+
+test('a blocked spawn times out on screen but keeps the only worker until cleanup', async t => {
+  const reader = await isolatedReader('spawn');
+  reader.probe.fill(0);
+  // Advance only the parent deadline. The worker remains blocked in spawn
+  // until explicitly released, even after the fallback termination timer.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reading = reader.readQuota(), drain = reader.drainQuota();
+  try {
+    assert.notEqual(await Atomics.waitAsync(reader.probe, 0, 0, 3000).value, 'timed-out');
+    t.mock.timers.tick(19999);
+    assert.equal(await Promise.race([reading, 'pending']), 'pending');
+    t.mock.timers.tick(1);
+    const status = await Promise.race([reading, null]);
+    assert.equal(status?.errorCode, 'TIMEOUT');
+    assert.equal(status.error, '查询超时，请稍后重试');
+    t.mock.timers.tick(1600);
+    assert.equal(await Promise.race([drain, 'pending']), 'pending');
+    assert.equal(reader.drainQuota(), drain);
+    assert.equal(reader.readQuota(), reading);
+    reader.stopQuota();
+    assert.equal(await reader.readQuota(), status);
+    assert.deepEqual([...reader.probe.slice(2,5)], [1,0,0]);
+  } finally {
+    Atomics.store(reader.probe, 1, 1);
+    Atomics.notify(reader.probe, 1);
+    await drain;
+  }
+  assert.equal(reader.drainQuota(), null);
+  assert.deepEqual([...reader.probe.slice(2,5)], [1,0,1]);
+  assert.equal((await reading).errorCode, 'TIMEOUT');
+});
+
+test('a stalled bootstrap with no child is interrupted on shutdown', async () => {
+  const reader = await isolatedReader('stuck');
+  const reading = reader.readQuota();
+  assert.notEqual(await Atomics.waitAsync(reader.probe, 0, 0, 3000).value, 'timed-out');
+  reader.stopQuota();
+  await reader.drainQuota();
+  assert.equal((await reading).errorCode, 'CANCELLED');
+  assert.equal(reader.drainQuota(), null);
+  assert.equal(reader.probe[2], 0);
+});
+
+test('worker errors stay private and never leave a stuck request', async () => {
+  for (const mode of ['throw','crash','missing']) {
+    const reader = await isolatedReader(mode);
+    const status = await reader.readQuota();
+    assert.equal(status.errorCode, mode === 'missing' ? 'NOT_INSTALLED' : 'UNAVAILABLE');
+    assert.doesNotMatch(JSON.stringify(status), /private-worker-detail/);
+    assert.equal(reader.drainQuota(), null);
+  }
 });

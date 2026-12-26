@@ -1,9 +1,9 @@
 /* Keep the user's normal system arrow, including during pointer capture. */
 *{box-sizing:border-box;cursor:default}
 body{margin:0;background:transparent;overflow:hidden;color:#432e58;font:15px "Microsoft YaHei UI",sans-serif;user-select:none}
-#pet{position:absolute;touch-action:none}
+#pet{position:absolute;touch-action:none;will-change:transform}
 /* Adapted from GPT-Niang Windows JS widget.css. MIT, see ../lib/LICENSE. */
-#card{position:absolute;width:262px;height:172px;transform-origin:0 0;pointer-events:none;color:#745a98}
+#card{position:absolute;left:0;top:0;width:262px;height:172px;transform-origin:0 0;pointer-events:none;color:#745a98;will-change:transform}
 #cloud,#cloud svg{position:absolute;inset:0}
 #cloud path{pointer-events:visiblePainted}
 .flip svg{transform:scaleX(-1)}

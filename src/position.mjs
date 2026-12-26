@@ -136,12 +136,15 @@ export function dockDrag(s,frame,wide,center){
 
 // Only the distance past the bottom edge crops the portrait. Keep the crop
 // separate from the open anchor so horizontal travel cannot change its height.
+export function gripHeight(g,wide,room,top,z){
+  const minVisible=g.width*(wide?.27:.33)*z;
+  return clamp(top,Math.max(0,room-g.height*z),Math.max(0,room-minVisible));
+}
 export function gripPosition(g,wide,room,grab,bounds){
   const {at,dx,dy}=grab;
   const span=g.width,cx=bounds.x+g.x+span/2;
-  const minVisible=span*(wide?.27:.33)*at.z;
   return {z:at.z,x:clamp(at.cx+dx-cx,-g.x-span*.25,bounds.width-g.x-span*.75),
-    y:clamp(at.top+dy-bounds.y-g.y,Math.max(0,room-g.height*at.z),Math.max(0,room-minVisible))};
+    y:gripHeight(g,wide,room,at.top+dy-bounds.y-g.y,at.z)};
 }
 export function providePeek({geometry,bounds},frame,s,grab){
   const g=geometry.girl,span=g.width,cx=bounds.x+g.x+span/2;

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createConversation, previewQuota } from '../src/conversation.mjs';
+import { formatQuota } from '../lib/src/core/quota.mjs';
 
 test('size preview has no account numbers or network dependency',()=>{
   const card=previewQuota();
@@ -14,6 +15,14 @@ function quota(used = 20, observedAt = start, reset = 3600) {
     { minutes: 300, used, remaining: 100 - used, resetsAt: observedAt / 1000 + reset },
   ] };
 }
+
+test('the quota timestamp stays local and zero-padded, including midnight',()=>{
+  for(const hour of [0,1,12,23]){
+    const t=new Date(2026,0,10,hour,4,8).getTime();
+    const card=formatQuota(quota(25,t),'countdown',t);
+    assert(card.tooltip.includes(String(hour).padStart(2,'0')+':04:08'));
+  }
+});
 
 function fixture(options = {}) {
   const cards = [];

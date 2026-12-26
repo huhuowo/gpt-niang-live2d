@@ -26,33 +26,79 @@ export function blinkLine(nativeY,lowerY,smile,winking=false){
   return lowerY+(nativeY-lowerY)*(lift+(1-lift)*t*t*(3-2*t));
 }
 
+// The player clips the iris with the sclera at full mask strength once
+// the sclera passes .01 opacity. Keep that mask alive without flashing
+// a white slit. Reveal the iris first, then white and finally lower lash.
+function reveal(open,start,end){
+  const t=clamp((open-start)/(end-start),0,1);
+  return t*t*(3-2*t);
+}
+export function winkAperture(meta,side,open){
+  if(open>=.62)return 1;
+  const white=side==='L'?'eye_L_sclera':'eye_R_sclera';
+  if(meta.id===white)return .025*reveal(open,.21,.27)+.975*reveal(open,.34,.57);
+  if(meta.id===(side==='L'?'eye_L_lashes_lower':'eye_R_lashes_lower'))return reveal(open,.38,.62);
+  if(meta.clipBy!==white)return 1;
+  if(meta.id===(side==='L'?'eye_L_iris':'eye_R_iris'))return reveal(open,.26,.47);
+  return reveal(open,.36,.60);
+}
+
 // Keep the solver's blink clock running. An explicit wink owns both lids
 // even when they line up (onset, switching sides, reopening). If a blink
 // straddles the end of a wink, discard only the rest of that same blink.
 export function createWinkLids(){
   let lastL=1,lastR=1,lastAt=-Infinity,masked=false;
-  return (p,action,now)=>{
-    if(!action)return winkLids(p);
-    const {pose,wink}=action;
+  let active,returnAt,returnFrom;
+  const resolve=(p,action,now)=>{
     const dt=now-lastAt;
-    if(dt>250||dt<0)masked=false;
-    if(wink||action.waking||masked){
+    if(!action||dt>250||dt<0||action.waking){
+      masked=false;
+      active=resolve.returning=undefined;
+    }
+    if(!action){lastAt=-Infinity;return winkLids(p);}
+    const {pose,wink}=action;
+    const side=wink?.side;
+    // An interruption can switch the wink while the first eye is still
+    // closed. Keep its lash line and mask until that eye opens again.
+    if(resolve.returning===side)resolve.returning=undefined;
+    if(active&&active!==side){
+      returnFrom=active==='L'?lastL:lastR;
+      if(returnFrom<1){resolve.returning=active;returnAt=now;}
+    }
+    active=side;
+    if(!wink&&pose.ParamEyeLOpen<1&&pose.ParamEyeROpen<1)resolve.returning=undefined;
+    if(wink||resolve.returning||action.waking||masked){
       let l=pose.ParamEyeLOpen??1,r=pose.ParamEyeROpen??1;
       masked=p.ParamEyeLOpen!==l||p.ParamEyeROpen!==r;
-      if(wink&&dt>=0&&dt<=250){
+      if(wink?.astraOpen!=null){
+        if(side==='L')l=wink.astraOpen;else r=wink.astraOpen;
+      }
+      if(resolve.returning){
+        const open=returnFrom+(1-returnFrom)*reveal(now-returnAt,0,175);
+        if(resolve.returning==='L')l=open;else r=open;
+      }
+      if((wink||resolve.returning)&&dt>=0&&dt<=250){
         // A repeated tap or an already closed eye must not pop back open
         // during the squeeze. Give the other eye time to reopen naturally.
         // Even with a stalled frame, show at least two intermediate lids.
-        const step=Math.min(.4,dt/100);
-        l=clamp(l,lastL-step,lastL+(wink.closing&&wink.side==='L'?0:step));
-        r=clamp(r,lastR-step,lastR+(wink.closing&&wink.side==='R'?0:step));
+        const step=Math.min(.36,dt/120);
+        l=clamp(l,lastL-step,lastL+(wink?.closing&&side==='L'?0:step));
+        r=clamp(r,lastR-step,lastR+(wink?.closing&&side==='R'?0:step));
+        if(resolve.returning==='L'&&l===1||resolve.returning==='R'&&r===1)resolve.returning=undefined;
       }
       if(l!==p.ParamEyeLOpen||r!==p.ParamEyeROpen)p={...p,ParamEyeLOpen:l,ParamEyeROpen:r};
+      if(wink?.astraOpen!=null){
+        const key=side==='L'?'ParamEyeLSmile':'ParamEyeRSmile';
+        const smile=.16*(1-(side==='L'?l:r));
+        if(p[key]!==smile)p={...p,[key]:smile};
+      }
       p=winkLids(p);
     }else p=winkLids(p,pose);
     lastL=p.ParamEyeLOpen;lastR=p.ParamEyeROpen;lastAt=now;
     return p;
   };
+  resolve.winking=side=>active===side||resolve.returning===side;
+  return resolve;
 }
 
 // Peeking fades in as the two lids diverge.

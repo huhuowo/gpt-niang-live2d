@@ -1,12 +1,17 @@
 export const moods=['warm','proud','curious','tease','deadpan','shy','sulk'];
 const smooth=x=>{const t=Math.min(1,Math.max(x,0));return t*t*(3-2*t);};
+// The solver caps lid travel at .36 per step. Include a fully closed pose.
+export const winkWarmupAges=Object.freeze([78,145,215]);
 // Both a tap and a playful reply use the same quick squeeze and slower
 // release. Mark the lead-in and settle too, when the lids can be level.
 export function winkPose(p,side,age){
   const amount=smooth(age/155)*smooth((665-age)/205);
   p['ParamEye'+side+'Open']=1-amount;
   p['ParamEye'+side+'Smile']=.16*amount;
-  if(age>=-100&&age<920)return {side,closing:age<460};
+  // Keep the generic pose above for other models. Astra's renderer can
+  // spend more frames approaching the lash and opening past the iris.
+  if(age>=-100&&age<920)return {side,closing:age<460,
+    astraOpen:1-smooth(age/190)*smooth((730-age)/270)};
 }
 // All motions are local to the face. Do not drive the two head keyforms.
 export function expression(action,mood,age){

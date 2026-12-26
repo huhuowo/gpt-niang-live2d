@@ -34,6 +34,13 @@ test('an attached child restores its own client offset after hide/show without f
   handle.writeBigUInt64LE(12n);
   assert(link.attach({getNativeWindowHandle:()=>handle},11));
   assert(link.resize(link.bounds(),{width:1500,height:960}));
+  const expected=link.bounds();
+  for(let i=0;i<60;i++)assert(link.resize(expected,{width:1500,height:960}));
+  assert.equal(placements,2);
+  box.y+=20;
+  assert(link.resize(expected,{width:1500,height:960}));
+  assert.equal(placements,3);
+  assert.deepEqual(link.bounds(),expected);
   for(const x of [270,-1930,0]){
     box.x+=x-origin.x;origin.x=x;
     const saved={...box},count=placements;
@@ -109,9 +116,11 @@ test('a stationary widget recovers clicks only from overlapping host input layer
 });
 
 test('resume restores only the previously visible input child of this attached widget',t=>{
-  let host=0,style=0,child=13,pid=process.pid,owner=12,visible=true;
+  let host=0,style=0,child=13,pid=process.pid,owner=12,visible=true,surface=true,fail=false;
   const shown=[];
+  let showImmediately=false;
   const api={
+    IsWindowVisible:()=>surface,
     GetAncestor:h=>h===12?host:owner,SetParent:(_,h)=>{host=h;return 0;},
     GetWindowLongW:h=>h===12?style:visible?0x10000000:0,
     SetWindowLongW:(_,k,v)=>{style=v;return 0;},
@@ -120,6 +129,8 @@ test('resume restores only the previously visible input child of this attached w
     FindWindowExW:(h,after,cls)=>{assert.deepEqual([h,after,cls],[12,0,'Chrome_RenderWidgetHostHWND']);return child;},
     GetWindowThreadProcessId:(h,p)=>{p[0]=pid;return 1;},
     SetWindowPos(h,after,x,y,w,height,flags){
+      if(h!==12&&fail)return 0;
+      if(h!==12&&showImmediately)visible=true;
       if(h!==12)shown.push([h,after,x,y,w,height,flags]);
       return 1;
     }
@@ -135,8 +146,35 @@ test('resume restores only the previously visible input child of this attached w
   for(const change of [()=>child=0,()=>child=14,()=>pid++,()=>owner=19,()=>host=15]){
     visible=true;child=13;pid=process.pid;owner=12;host=11;
     link.rememberInput();visible=false;change();assert(!link.restoreInput());
+    visible=true;child=13;pid=process.pid;owner=12;host=11;
+    link.rememberInput();visible=false;change();link.rememberInput();
+    child=13;pid=process.pid;owner=12;host=11;
+    assert(!link.restoreInput()); // never revive a stale child after a mismatch
   }
   assert.deepEqual(shown,[[13,0,0,0,0,0,0x257]]);
+  child=13;pid=process.pid;owner=12;host=11;
+  assert(!link.restoreInput()); // stale identity after a host mismatch
+  for(let i=0;i<3;i++){
+    visible=true;
+    assert(!link.restoreInput()); // ordinary visible tick, no explicit hide
+    visible=false;surface=false;
+    assert(!link.restoreInput());
+    if(i===1){
+      assert(link.detach());assert(!link.restoreInput());
+      assert(link.attach({getNativeWindowHandle:()=>handle},11));
+    }
+    surface=true;fail=true;
+    assert(!link.restoreInput());
+    fail=false;assert(link.restoreInput());
+    assert(!link.restoreInput());
+  }
+  assert.deepEqual(shown,Array(4).fill([13,0,0,0,0,0,0x257]));
+  visible=true;showImmediately=true;assert(!link.restoreInput());
+  for(let i=0;i<3;i++){
+    visible=false; // hide again before the next poll
+    assert(link.restoreInput());assert(visible);
+  }
+  assert.equal(shown.length,7);
 });
 
 function mockWindows(t, windows) {
