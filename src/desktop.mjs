@@ -301,6 +301,10 @@ export function createWindowLink(){
   const threadContext=user.func('intptr_t __stdcall SetThreadDpiAwarenessContext(intptr_t context)');
   const equal=user.func('int __stdcall AreDpiAwarenessContextsEqual(intptr_t first,intptr_t second)');
   const hung=user.func('int __stdcall IsHungAppWindow(intptr_t h)');
+  const adjacent=user.func('intptr_t __stdcall GetWindow(intptr_t h, uint32_t direction)');
+  const visible=user.func('int __stdcall IsWindowVisible(intptr_t h)');
+  const getClass=user.func('int __stdcall GetClassNameW(intptr_t h, void *name, int capacity)');
+  const name=Buffer.alloc(128),other=Buffer.alloc(16);
   const point=Buffer.alloc(16);
   const find=user.func('intptr_t __stdcall FindWindowExW(intptr_t parent, intptr_t after, const char16_t *cls, const char16_t *title)');
   const owner=user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t h, _Out_ uint32_t *pid)');
@@ -322,20 +326,54 @@ export function createWindowLink(){
     point.writeInt32LE(x);point.writeInt32LE(y,4);
     if(!host||!client(host,point))return false;
     const left=point.readInt32LE(),top=point.readInt32LE(4);
-    if(!place(self,0,left,top,width,height,0x210))return false;
+    // Set the initial stack on attach. Preserve it during a drag or resize.
+    if(!place(self,0,left,top,width,height,r?0x214:0x210))return false;
     if(r)layout={width:r.width,height:r.height,left,top,w:width,h:height};
     return true;
   }
+  // Chromium can raise a transparent input sibling without moving the host.
+  // Cross only the host's own input layers. Keep dialogs above the widget.
+  function restoreOrder(x,y,w,h){
+    let above=Number(adjacent(self,3)); // GW_HWNDPREV
+    if(!above||!visible(self))return false;
+    const pid=[0],peer=[0];
+    if(!owner(host,pid))return false;
+    let after=null;
+    for(let i=0;above&&i<32;i++){
+      if(Number(parent(above,1))!==host||above===self)return false;
+      const prev=Number(adjacent(above,3));
+      if(visible(above)){
+        if(!rect(above,other))return false;
+        if(other.readInt32LE()<x+w&&other.readInt32LE(4)<y+h&&
+           other.readInt32LE(8)>x&&other.readInt32LE(12)>y){
+          if(!(get(above,-20)&0x20)||!owner(above,peer)||peer[0]!==pid[0])break;
+          const n=getClass(above,name,name.length/2);
+          if(name.toString('utf16le',0,n*2)!=='Chrome_RenderWidgetHostHWND')break;
+          after=prev;
+        }
+      }
+      above=prev;
+    }
+    if(after===null||after===self||Number(parent(self,1))!==host||
+       (after&&Number(parent(after,1))!==host))return false;
+    return !!place(self,after,0,0,0,0,0x213); // no move, resize, activation or owner change
+  }
   // Electron can replay a top-level screen origin as child coordinates on
   // visibility changes. Keep the settled client offset, even with a static host.
-  function restore(){
+  function restore(holding=false){
     if(!host||!layout||Number(parent(self,1))!==host||!rect(self,point))return false;
     const {left,top,w,h}=layout;
-    const width=point.readInt32LE(8)-point.readInt32LE(0);
-    const height=point.readInt32LE(12)-point.readInt32LE(4);
+    const x=point.readInt32LE(),y=point.readInt32LE(4);
+    const width=point.readInt32LE(8)-x,height=point.readInt32LE(12)-y;
+    // A missing button-up must not block the next down from reaching us.
+    if(holding)return restoreOrder(x,y,width,height);
     if(!client(host,point))return false;
-    if(point.readInt32LE()===left&&point.readInt32LE(4)===top&&w===width&&h===height)return false;
-    return !!place(self,0,left,top,w,h,0x210);
+    if(point.readInt32LE()!==left||point.readInt32LE(4)!==top||w!==width||h!==height){
+      if(!place(self,0,left,top,w,h,0x214))return false;
+      if(rect(self,point))restoreOrder(point.readInt32LE(),point.readInt32LE(4),w,h);
+      return true;
+    }
+    return restoreOrder(x,y,w,h);
   }
   // Electron can leave its input child hidden after a parented surface
   // reappears. Only restore the exact child that was visible before hiding.

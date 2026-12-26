@@ -68,6 +68,20 @@ export function createAttention(random=Math.random){
 }
 export const gestureDuration=g=>g==='rub'?1840:g==='winkLeft'||g==='winkRight'?920:1330;
 
+// Let the first response finish. Repeated taps still reach the card, but
+// neither a held button nor a change of eye should restart the expression.
+export function createTapResponse(){
+  let until=-Infinity;
+  return {
+    begin(now,duration,available=true){
+      const start=available&&now>=until;
+      until=start?now+duration:Math.max(until,now+500);
+      return start;
+    },
+    reset(){until=-Infinity;}
+  };
+}
+
 // Uncrop and undo the camera zoom once, so a stroke spans the same fraction
 // of the hair in any portrait. Null means the pointer left the crown.
 export function crownX(u,v,geo){

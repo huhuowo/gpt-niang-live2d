@@ -3,7 +3,7 @@ const smooth=x=>{const t=Math.min(1,Math.max(x,0));return t*t*(3-2*t);};
 // Both a tap and a playful reply use the same quick squeeze and slower
 // release. Mark the lead-in and settle too, when the lids can be level.
 export function winkPose(p,side,age){
-  const amount=smooth(age/150)*smooth((730-age)/270);
+  const amount=smooth(age/155)*smooth((665-age)/205);
   p['ParamEye'+side+'Open']=1-amount;
   p['ParamEye'+side+'Smile']=.16*amount;
   if(age>=-100&&age<920)return {side,closing:age<460};

@@ -7,6 +7,7 @@ test('an attached child restores its own client offset after hide/show without f
   let parent=0,style=0,placements=0;
   const origin={x:270,y:210},box={x:702,y:656,w:530,h:533};
   const api={
+    GetWindow:()=>0,
     GetAncestor:()=>parent,SetParent:(_,h)=>{parent=h;return 0;},
     GetWindowLongW:()=>style,SetWindowLongW:(_,k,v)=>{style=v;return 0;},
     GetWindowDpiAwarenessContext:()=>-4,SetThreadDpiAwarenessContext:()=>-4,
@@ -23,7 +24,7 @@ test('an attached child restores its own client offset after hide/show without f
       return 1;
     },
     SetWindowPos(h,after,x,y,w,height,flags){
-      assert.deepEqual([h,after,flags],[12,0,0x210]);
+      assert.deepEqual([h,after,flags],[12,0,placements?0x214:0x210]);
       Object.assign(box,{x:x+origin.x,y:y+origin.y,w,h:height});
       placements++;return 1;
     }
@@ -48,6 +49,63 @@ test('an attached child restores its own client offset after hide/show without f
   parent=19;box.y+=230;
   assert(!link.restore());assert.equal(box.y,886);
   parent=11;link.invalidate();assert(!link.restore());
+});
+
+test('a stationary widget recovers clicks only from overlapping host input layers',t=>{
+  let parent=0,style=0,order=[12],hidden=false;
+  const writes=[],windows=new Map();
+  const layer=(id,overrides={})=>windows.set(id,{
+    owner:8,parent:11,name:'Chrome_RenderWidgetHostHWND',visible:true,ex:0x20,
+    box:[-600,40,300,700],...overrides
+  });
+  const api={
+    GetAncestor:h=>h===12?parent:windows.get(h).parent,
+    SetParent:(_,h)=>{parent=h;return 0;},
+    GetWindowLongW:(h,key)=>h===12?style:key===-20?windows.get(h).ex:0,
+    SetWindowLongW:(_,k,v)=>{style=v;return 0;},
+    GetWindowDpiAwarenessContext:()=>-4,AreDpiAwarenessContextsEqual:()=>true,IsHungAppWindow:()=>0,
+    IsWindowVisible:h=>h===12?!hidden:windows.get(h).visible,
+    GetWindow(h,dir){assert.equal(dir,3);return order[order.indexOf(h)-1]||0;},
+    GetWindowRect(h,b){
+      const r=h===12?[-300,400,-100,650]:windows.get(h).box;
+      r.forEach((v,i)=>b.writeInt32LE(v,i*4));return 1;
+    },
+    ScreenToClient:()=>1,
+    GetClassNameW(h,b){return b.write(windows.get(h).name,'utf16le')/2;},
+    GetWindowThreadProcessId(h,out){out[0]=h===11?8:windows.get(h).owner;return 1;},
+    SetWindowPos(h,after,x,y,w,height,flags){
+      assert.equal(h,12);
+      if(flags===0x210||flags===0x214)return 1;
+      writes.push([after,x,y,w,height,flags]);
+      order.splice(order.indexOf(h),1);
+      order.splice(after?order.indexOf(after)+1:0,0,h);
+      return 1;
+    }
+  };
+  t.mock.method(koffi,'load',()=>({func:s=>api[s.match(/(\w+)\(/)[1]]}));
+  const link=createWindowLink(),handle=Buffer.alloc(8);
+  handle.writeBigUInt64LE(12n);
+  assert(link.attach({getNativeWindowHandle:()=>handle},11));
+  assert(link.resize(link.bounds(),{width:900,height:660}));
+  for(const change of [{visible:false},{box:[-100,220,300,650]},{owner:22},{parent:66},{ex:0},{name:'Dialog'}]){
+    layer(15,change);order=[15,12];assert(!link.restore());
+  }
+  layer(15);hidden=true;assert(!link.restore());hidden=false;
+  assert.deepEqual(writes,[]);
+  assert(link.restore());
+  assert.deepEqual(order,[12,15]);
+  for(let i=0;i<100;i++)assert(!link.restore());
+  layer(16,{name:'Dialog'});layer(17,{box:[-120,500,200,600]});layer(18,{visible:false});
+  order=[16,17,18,15,12];
+  assert(link.restore());
+  assert.deepEqual(order,[16,12,17,18,15]);
+  assert(!link.restore());
+  assert.deepEqual(writes,[[0,0,0,0,0,0x213],[16,0,0,0,0,0x213]]);
+  order=[15,16,12];assert(!link.restore()); // never jump across a real dialog
+  order=[15,12];assert(link.restore(true)); // missed up while obscured
+  assert.deepEqual(order,[12,15]);assert(!link.restore(true));
+  parent=99;order=[15,12];assert(!link.restore());
+  assert.equal(writes.length,3);
 });
 
 test('resume restores only the previously visible input child of this attached widget',t=>{

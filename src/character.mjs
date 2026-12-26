@@ -17,10 +17,13 @@ export function profileFor(rig,zoom,astra=false,wide=false){
 // The player shrinks the sclera and moves both lash meshes about this same
 // line. Keep it on the drawn lower rim, including on a tilted face. A strong
 // two-eye smile blends back to the artist's arched closed-eye texture.
-export function blinkLine(nativeY,lowerY,smile){
+export function blinkLine(nativeY,lowerY,smile,winking=false){
   if(!Number.isFinite(lowerY))return nativeY;
   const t=clamp((smile-.54)/.36,0,1);
-  return lowerY+(nativeY-lowerY)*(.04+.96*t*t*(3-2*t));
+  // A deliberate squeeze also raises the lower lid. Otherwise the narrow
+  // opening sits entirely below the iris as the upper lashes start to lift.
+  const lift=winking?.64:.04;
+  return lowerY+(nativeY-lowerY)*(lift+(1-lift)*t*t*(3-2*t));
 }
 
 // Keep the solver's blink clock running. An explicit wink owns both lids

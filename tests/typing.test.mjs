@@ -186,6 +186,67 @@ test('manual crop survives cards, sleep, stop typing and reload; a tap adds only
   assert.equal(quoteInterval(60,true),180000);
   assert.equal(quoteInterval(60,false),60000);
 });
+test('pressing again freezes the drawn lift and the quota bubble follows without a snap',()=>{
+  for(const reveal of [.27,.43,.6])for(const peekSpeed of [250,650,1400]){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal:reveal,peekSpeed});
+    const m=createPeekMotion(),frame=(t,held=false)=>m.frame(t,geo,f,{held,busy:true}).at;
+    const base=frame(0);
+    m.tap(10);
+    let last=frame(205);
+    assert(last.y<base.y);
+    for(let i=0;i<12;i++){
+      const t=210+i*170;
+      assert.deepEqual(frame(t,true),last);
+      assert.deepEqual(frame(t+66,true),last);
+      m.tap(t+68);
+      assert.deepEqual(frame(t+68),last);
+      const next=frame(t+163);
+      assert(next.y>=last.y&&next.y<=base.y);
+      last=next;
+    }
+    assert.deepEqual(frame(4200),base);
+    m.tap(4250);
+    assert(frame(4440).y<base.y);
+  }
+});
+
+test('holding each lift through the next tap interval never ratchets a pinned head upwards',()=>{
+  for(const peekSpeed of [250,650,1400]){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.4,peekSpeed});
+    const m=createPeekMotion(),base=m.frame(0,geo,f).at;
+    let high=0;
+    for(let i=0;i<420;i++){
+      const now=i*1000/60,phase=i%42;
+      if(!phase)m.tap(now);
+      const {at}=m.frame(now,geo,f,{held:phase>=13,busy:true});
+      high=Math.max(high,base.y-at.y);
+    }
+    assert(high>5&&high<=7.001,'total lift was '+high);
+    m.frame(7000,geo,f);
+    assert.deepEqual(m.frame(9000,geo,f).at,base);
+  }
+});
+
+test('typing release starts at the drawn tap height, including a held tap',()=>{
+  for(const held of [false,true]){
+    const {geo,f}=fixturePeek({typingAvoid:true});
+    const m=createPeekMotion(),frame=(t,hold=false)=>m.frame(t,geo,f,{held:hold,busy:true}).at;
+    const open=frame(0);
+    m.avoid(true,50);frame(50);const base=frame(900);
+    m.tap(1000);
+    const raised=frame(1200);
+    assert(raised.y<base.y);
+    if(held)assert.deepEqual(frame(1201,true),raised);
+    m.avoid(false,1202);
+    assert.deepEqual(frame(1202),raised);
+    assert(frame(1600).y<raised.y);
+    assert.deepEqual(frame(2000),open);
+    m.avoid(true,2050);frame(2050);
+    assert.deepEqual(frame(3000),base);
+    m.tap(3000);assert(frame(3200).y<base.y);
+  }
+});
+
 test('looking from beneath the editor aims up and a manual crop keeps the original pixel scale',()=>{
   const look=createTypingLook();
   look.event('peek',200,1);

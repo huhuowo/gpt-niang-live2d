@@ -44,6 +44,16 @@ test('blink closes from above, preserving the lower contour and smile transition
     }
   }
 });
+test('a wink narrows around the iris while a normal blink meets the lower rim',()=>{
+  for(const [axis,rim] of [[16,30],[24,32],[14,12]]){
+    const edge=blinkLine(axis,rim,.16,true);
+    assert((edge-rim)/(axis-rim)>.5&&(edge-rim)/(axis-rim)<.75);
+    assert.equal(blinkLine(axis,NaN,.16,true),axis);
+    assert.equal(blinkLine(axis,rim,1,true),axis);
+    assert.equal(blinkLine(axis,rim,.16,false),blinkLine(axis,rim,.16));
+  }
+});
+
 test('only the closing side of a wink relaxes, with no solver feedback',()=>{
   for(const gesture of ['winkLeft','winkRight']){
     const p=animate({gesture,age:200},{astra:true}).pose;

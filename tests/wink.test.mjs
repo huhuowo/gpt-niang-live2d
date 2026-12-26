@@ -4,6 +4,7 @@ import {animate} from '../src/motion.mjs';
 import {expression} from '../src/expressions.mjs';
 import {createActing,createWake} from '../src/behavior.mjs';
 import {createWinkLids} from '../src/character.mjs';
+import {createTapResponse,gestureDuration} from '../src/attention.mjs';
 
 function frame(resolve,now,action,multiplier=1){
   const p=action.pose;
@@ -71,6 +72,44 @@ test('both manual winks and playful replies keep the opposite lid open through a
       }
     }
   }
+});
+
+test('rapid same-side and alternating taps let the original wink finish once, even across a blink',()=>{
+  for(const first of ['winkLeft','winkRight'])for(const alternate of [true,false]){
+    const other=first==='winkLeft'?'winkRight':'winkLeft';
+    for(const gap of [50,170,320,480]){
+      const taps=createTapResponse(),resolve=createWinkLids();
+      const closed=first==='winkLeft'?1:0;
+      let count=0,last=1;
+      const lastTap=gap*24;
+      for(let t=0;t<=lastTap+900;t+=10){
+        if(t<=lastTap&&t%gap===0){
+          const kind=alternate&&(t/gap)%2?other:first;
+          if(taps.begin(t,gestureDuration(kind)))count++;
+        }
+        const pair=frame(resolve,t,t<920?tap(first,t):idle,t>=500&&t<=680?0:1);
+        assert.equal(pair[1-closed],1);
+        const lid=pair[closed];
+        if(t>=160&&t<=460)assert.equal(lid,0);
+        if(t>=730)assert.equal(lid,1);
+        assert(t<=460?lid<=last:lid>=last);
+        last=lid;
+      }
+      assert.equal(count,1);
+      assert(taps.begin(lastTap+1000,gestureDuration(other)));
+      taps.reset();assert(taps.begin(lastTap+1010,gestureDuration(first)));
+    }
+  }
+});
+
+test('a settling lift extends the burst gap without starting a new animation',()=>{
+  const taps=createTapResponse();
+  assert(taps.begin(0,640));
+  assert(!taps.begin(700,640,false));
+  assert(taps.begin(1200,640));
+  assert(!taps.begin(1839,640));
+  assert(!taps.begin(2338,640));
+  assert(taps.begin(2838,640));
 });
 
 test('the tail of an overlapping blink stays hidden, the next normal blink plays unmodified',()=>{

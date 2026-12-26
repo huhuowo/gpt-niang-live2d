@@ -1,4 +1,4 @@
-import {crownX} from './attention.mjs';
+import {crownX,createTapResponse} from './attention.mjs';
 import {createCompanionship} from './companionship.mjs';
 
 // Normalized coordinates for attention are intentionally separate from the
@@ -236,13 +236,15 @@ export function peekTarget(geo,f,typing=false){
 // Drag, typing and idle are independent reasons to peek. A card, wink,
 // wake-up or preview cannot clear the saved crop or move the portrait.
 export function createPeekMotion(random=Math.random){
+  const taps=createTapResponse();
+  let lift=0,heldLift=0,releasedAt=-Infinity;
   let at=openPortrait,source=at,to=at,began=0,duration=0,lead=0;
   let lastTouch,resting=false,avoiding=false,bump=-Infinity,shown=false,gripped=false;
   let nextLook,look,temporary=false;
   function cancelLook(){nextLook=look=null;}
   function resume(now){lastTouch=now;cancelLook();}
   function avoid(value,now){avoiding=value;resume(now);}
-  function tap(now){if(resting&&now-bump>640)bump=now;}
+  function tap(now){if(resting&&taps.begin(now,640,lift===0))bump=now;}
   function frame(now,geo,f,{held=false,busy=false,sleep=false,accent=false}={}){
     lastTouch??=now;
     const p=geo.peek;
@@ -252,14 +254,16 @@ export function createPeekMotion(random=Math.random){
     if(!curious)cancelLook();
     if(p?.drag){
       temporary=false;
-      at=source=to=p.drag;duration=0;bump=-Infinity;gripped=true;
+      at=source=to=p.drag;duration=0;bump=-Infinity;lift=heldLift=0;taps.reset();gripped=true;
       return {at,moving:false,resting};
     }
     if(held){
       // Freeze the last drawn pose. Rebase the next trip on release even
       // when we were already travelling toward the saved crop.
+      // A lifted head stays under the pointer, separate from its saved crop.
+      heldLift=lift;releasedAt=null;bump=-Infinity;
       source=to=at;duration=lead=0;
-      return {at,moving:false,resting,temporary};
+      return {at:lift?{...at,y:at.y-lift}:at,moving:false,resting,temporary:temporary||lift>0};
     }
     const typing=avoiding&&f.typingAvoid;
     const down=!!p&&(p.pinned||typing||f.idlePeek&&now-lastTouch>=1000*f.peekIdle);
@@ -268,7 +272,11 @@ export function createPeekMotion(random=Math.random){
     if(down!==resting){
       resting=down;
       cue=down?'down':'up';
-      if(!down)bump=-Infinity;
+      if(!down){
+        // Hand off the drawn height when typing ends in the middle of a tap.
+        if(lift)at={...at,y:at.y-lift};
+        lift=heldLift=0;bump=-Infinity;taps.reset();
+      }
     }
     // Only a manual crop hiding both eyes can invite a brief look. Use
     // the normal motion target so a reversal starts at the last drawn pose.
@@ -301,10 +309,10 @@ export function createPeekMotion(random=Math.random){
     }
     if(!look&&t>=1)temporary=false;
     const age=now-bump;
-    if(age<640){
-      const lift=Math.max(0,Math.min(at.y,11,geo.girl.width*.041))*pulse(age,175,255,640);
-      return {at:{...at,y:at.y-lift},moving:true,resting,cue,temporary};
-    }
+    releasedAt??=now;
+    const impulse=age<640?Math.min(7,geo.girl.width*.029)*pulse(age,190,255,640):0;
+    lift=Math.min(at.y,Math.max(impulse,heldLift*ease(1-(now-releasedAt)/260)));
+    if(lift>0)return {at:{...at,y:at.y-lift},moving:true,resting,cue,temporary:true};
     return {at,moving:t<1,resting,cue,temporary};
   }
   return {resume,avoid,tap,frame,get resting(){return resting;}};

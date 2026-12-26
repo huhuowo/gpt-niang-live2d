@@ -1,6 +1,6 @@
 {
   "name": "niang-motion-lab",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Independent local Windows motion widget for LangCore characters",
   "type": "module",

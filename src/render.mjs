@@ -11,16 +11,17 @@ import {createScheduler} from './scheduler.mjs';
 import {createPeekFace} from './expressions.mjs';
 import {portraitBubble,shiftedGirl} from './position.mjs';
 import {createPeekMotion,createVisit,createTypingLook,watchCard,workPose,waitingFrame,previewInvite} from './interaction.mjs';
-import {gestureDuration,createAttention} from './attention.mjs';
+import {gestureDuration,createAttention,createTapResponse} from './attention.mjs';
 import {adaptRig,desktopMesh,hiddenUntilPitch} from './legacy.mjs';
 
 export function mountPlayer(stage,send,data){
 // A quality change clones the previous canvas, including inline CSS.
 stage.style.transform='';stage.style.clipPath='';
-const attention=createAttention(),wings=createWings();
+const attention=createAttention(),wings=createWings(),taps=createTapResponse();
 const acting=createActing(),pursue=createPursuit(),sway=createSway(),origin={x:0,y:0};
 const clock=createScheduler(),visit=createVisit(),companion=createCompanionship();
-const typing=createTypingLook(),wake=createWake(),peek=createPeekMotion(),face=createPeekFace();
+const typing=createTypingLook(),wake=createWake(),face=createPeekFace();
+let peek=createPeekMotion();
 let shift,nextAccent=0,accentUntil=-Infinity,readingFromBelow=false;
 function placePortrait(now,sleep){
   const p=geometry.peek;
@@ -71,7 +72,8 @@ class SourceRenderer extends Live2DWebGLRenderer{
     const nativeY=super.shutLineY(left,x,open);
     if(!profile.actions.astra||!this.fLashBend||open>=1)return nativeY;
     const smile=left?this.fSmileL:this.fSmileR;
-    return blinkLine(nativeY,this.lidYAt(left,x,true),smile);
+    const winking=eyeIntent?.wink?.side===(left?'L':'R');
+    return blinkLine(nativeY,this.lidYAt(left,x,true),smile,winking);
   }
   deformPart(part,params,anchors,dst=part.deformedPositions){
     const threshold=fadeGates?.get(part);
@@ -451,10 +453,12 @@ function update(kind,value){
       wake.begin(now,drawnPose);
       if(value==='idle'&&features.companion)companion.event('wake',now);
     }
+    taps.reset();
     stateFrame=frames;motionMs=0;
     wingAt=stretch?now:-Infinity;state=value;stateAt=now;
   }
   if(kind==='gesture'&&state==='idle'){
+    if(value!=='rub'&&!taps.begin(now,gestureDuration(value)))return;
     // Even without companionship, a tap may arrive before the first
     // wake frame. Blend out of the drawn lids before handing off.
     acting.interrupt(now,wake.remaining(now)>0||!!gesture||acting.pending||now-starAt<2100||now<expressUntil);
@@ -478,8 +482,8 @@ function update(kind,value){
     if(!running){
       cancelGrip();
       accentUntil=-Infinity;
-      typing.event('cancel');peek.avoid(false,now);face.reset();nextAccent=0;cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
-      wake.clear();acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
+      typing.event('cancel');peek=createPeekMotion();face.reset();nextAccent=0;cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
+      wake.clear();acting.clear();taps.reset();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
     }
     if(running){clock.reset();draw();}
   }

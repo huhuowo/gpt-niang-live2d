@@ -349,7 +349,7 @@ function syncWindow(){
   if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
   if(visible===draw&&win.isVisible()===visible){
     if(visible&&s.followHost)alignLayer();
-    if(visible&&!press&&link?.restore())lastBounds=surfaceBounds();
+    if(visible&&link?.restore(!!press))lastBounds=surfaceBounds();
     return;
   }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
