@@ -1,7 +1,85 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import koffi from 'koffi';
-import { createDesktop } from '../src/desktop.mjs';
+import { createDesktop, createWindowLink } from '../src/desktop.mjs';
+
+test('an attached child restores its own client offset after hide/show without fighting host translation',t=>{
+  let parent=0,style=0,placements=0;
+  const origin={x:270,y:210},box={x:702,y:656,w:530,h:533};
+  const api={
+    GetAncestor:()=>parent,SetParent:(_,h)=>{parent=h;return 0;},
+    GetWindowLongW:()=>style,SetWindowLongW:(_,k,v)=>{style=v;return 0;},
+    GetWindowDpiAwarenessContext:()=>-4,SetThreadDpiAwarenessContext:()=>-4,
+    AreDpiAwarenessContextsEqual:(a,b)=>a===b,IsHungAppWindow:()=>0,
+    GetWindowRect(h,b){
+      assert.equal(h,12);
+      [box.x,box.y,box.x+box.w,box.y+box.h].forEach((v,i)=>b.writeInt32LE(v,4*i));
+      return 1;
+    },
+    ScreenToClient(h,b){
+      assert.equal(h,11);
+      b.writeInt32LE(b.readInt32LE()-origin.x);
+      b.writeInt32LE(b.readInt32LE(4)-origin.y,4);
+      return 1;
+    },
+    SetWindowPos(h,after,x,y,w,height,flags){
+      assert.deepEqual([h,after,flags],[12,0,0x210]);
+      Object.assign(box,{x:x+origin.x,y:y+origin.y,w,h:height});
+      placements++;return 1;
+    }
+  };
+  t.mock.method(koffi,'load',()=>({func:s=>api[s.match(/(\w+)\(/)[1]]}));
+  const link=createWindowLink(),handle=Buffer.alloc(8);
+  handle.writeBigUInt64LE(12n);
+  assert(link.attach({getNativeWindowHandle:()=>handle},11));
+  assert(link.resize(link.bounds(),{width:1500,height:960}));
+  for(const x of [270,-1930,0]){
+    box.x+=x-origin.x;origin.x=x;
+    const saved={...box},count=placements;
+    for(let i=0;i<60;i++)assert(!link.restore());
+    assert.equal(placements,count);
+    for(let i=0;i<6;i++){
+      box.x+=origin.x;box.y+=origin.y;
+      assert(link.restore());assert.deepEqual(box,saved);
+    }
+  }
+  box.y+=230;box.w-=1;
+  assert(link.restore());assert.equal(box.w,530);assert.equal(box.y,656);
+  parent=19;box.y+=230;
+  assert(!link.restore());assert.equal(box.y,886);
+  parent=11;link.invalidate();assert(!link.restore());
+});
+
+test('resume restores only the previously visible input child of this attached widget',t=>{
+  let host=0,style=0,child=13,pid=process.pid,owner=12,visible=true;
+  const shown=[];
+  const api={
+    GetAncestor:h=>h===12?host:owner,SetParent:(_,h)=>{host=h;return 0;},
+    GetWindowLongW:h=>h===12?style:visible?0x10000000:0,
+    SetWindowLongW:(_,k,v)=>{style=v;return 0;},
+    GetWindowDpiAwarenessContext:()=>-4,AreDpiAwarenessContextsEqual:()=>true,IsHungAppWindow:()=>0,
+    GetWindowRect:()=>1,ScreenToClient:()=>1,
+    FindWindowExW:(h,after,cls)=>{assert.deepEqual([h,after,cls],[12,0,'Chrome_RenderWidgetHostHWND']);return child;},
+    GetWindowThreadProcessId:(h,p)=>{p[0]=pid;return 1;},
+    SetWindowPos(h,after,x,y,w,height,flags){
+      if(h!==12)shown.push([h,after,x,y,w,height,flags]);
+      return 1;
+    }
+  };
+  t.mock.method(koffi,'load',()=>({func:s=>api[s.match(/(\w+)\(/)[1]]}));
+  const link=createWindowLink(),handle=Buffer.alloc(8);
+  handle.writeBigUInt64LE(12n);
+  assert(link.attach({getNativeWindowHandle:()=>handle},11));
+  link.rememberInput();visible=false;
+  assert(link.restoreInput());assert(!link.restoreInput());
+  link.rememberInput();assert(!link.restoreInput()); // hidden before the overlay
+  visible=true;link.rememberInput();assert(!link.restoreInput());
+  for(const change of [()=>child=0,()=>child=14,()=>pid++,()=>owner=19,()=>host=15]){
+    visible=true;child=13;pid=process.pid;owner=12;host=11;
+    link.rememberInput();visible=false;change();assert(!link.restoreInput());
+  }
+  assert.deepEqual(shown,[[13,0,0,0,0,0,0x257]]);
+});
 
 function mockWindows(t, windows) {
   let cursor = 0;

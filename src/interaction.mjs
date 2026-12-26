@@ -124,7 +124,7 @@ export function createTypingLook(){
     action.pose.ParamMouthForm=mouth*(1-weight)+.31*pulse(t-140,265,750,1320)*weight;
     return true;
   }
-  return {event,apply};
+  return {event,apply,get active(){return Number.isFinite(start);}};
 }
 export function watchCard(action,geometry,age,low){
   const f=pulse(age,270,1250,1950);
@@ -235,20 +235,32 @@ export function peekTarget(geo,f,typing=false){
 
 // Drag, typing and idle are independent reasons to peek. A card, wink,
 // wake-up or preview cannot clear the saved crop or move the portrait.
-export function createPeekMotion(){
+export function createPeekMotion(random=Math.random){
   let at=openPortrait,source=at,to=at,began=0,duration=0,lead=0;
   let lastTouch,resting=false,avoiding=false,bump=-Infinity,shown=false,gripped=false;
-  function resume(now){lastTouch=now;}
+  let nextLook,look,temporary=false;
+  function cancelLook(){nextLook=look=null;}
+  function resume(now){lastTouch=now;cancelLook();}
   function avoid(value,now){avoiding=value;resume(now);}
   function tap(now){if(resting&&now-bump>640)bump=now;}
-  function frame(now,geo,f,{held=false}={}){
+  function frame(now,geo,f,{held=false,busy=false,sleep=false,accent=false}={}){
     lastTouch??=now;
     const p=geo.peek;
+    const eye=geo.wide?.31:.37;
+    const curious=p?.pinned&&p.reveal<=eye-.01&&f.companion&&!avoiding&&
+      !held&&!p.drag&&!busy&&!sleep&&now-bump>=640;
+    if(!curious)cancelLook();
     if(p?.drag){
+      temporary=false;
       at=source=to=p.drag;duration=0;bump=-Infinity;gripped=true;
       return {at,moving:false,resting};
     }
-    if(held)return {at,moving:false,resting};
+    if(held){
+      // Freeze the last drawn pose. Rebase the next trip on release even
+      // when we were already travelling toward the saved crop.
+      source=to=at;duration=lead=0;
+      return {at,moving:false,resting,temporary};
+    }
     const typing=avoiding&&f.typingAvoid;
     const down=!!p&&(p.pinned||typing||f.idlePeek&&now-lastTouch>=1000*f.peekIdle);
     const next=down?peekTarget(geo,f,typing):openPortrait;
@@ -257,6 +269,23 @@ export function createPeekMotion(){
       resting=down;
       cue=down?'down':'up';
       if(!down)bump=-Infinity;
+    }
+    // Only a manual crop hiding both eyes can invite a brief look. Use
+    // the normal motion target so a reversal starts at the last drawn pose.
+    if(curious&&!temporary){
+      nextLook??=now+f.interactionGap*(560+540*random());
+      // A brief idle expression can defer a look, never re-roll its timer.
+      if(now>=nextLook&&!accent){
+        const top=now+f.peekSpeed;
+        look={top,end:top+1000+1000*random()};
+        temporary=true;
+        cue='up';
+      }
+    }
+    if(look&&now>=look.end)cancelLook();
+    if(look){
+      next.y=Math.max(0,p.room-Math.min(geo.girl.height,geo.girl.width*(eye+.07)));
+      if(now>=look.top){look.top=Infinity;cue='back';}
     }
     if(next.x!==to.x||next.y!==to.y||next.z!==to.z){
       source=at;to=next;began=now;
@@ -270,12 +299,13 @@ export function createPeekMotion(){
       const w=ease(t);
       at={x:source.x+(to.x-source.x)*w,y:source.y+(to.y-source.y)*w,z:source.z+(to.z-source.z)*w};
     }
+    if(!look&&t>=1)temporary=false;
     const age=now-bump;
     if(age<640){
       const lift=Math.max(0,Math.min(at.y,11,geo.girl.width*.041))*pulse(age,175,255,640);
-      return {at:{...at,y:at.y-lift},moving:true,resting,cue};
+      return {at:{...at,y:at.y-lift},moving:true,resting,cue,temporary};
     }
-    return {at,moving:t<1,resting,cue};
+    return {at,moving:t<1,resting,cue,temporary};
   }
   return {resume,avoid,tap,frame,get resting(){return resting;}};
 }

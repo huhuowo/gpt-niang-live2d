@@ -302,7 +302,9 @@ export function createWindowLink(){
   const equal=user.func('int __stdcall AreDpiAwarenessContextsEqual(intptr_t first,intptr_t second)');
   const hung=user.func('int __stdcall IsHungAppWindow(intptr_t h)');
   const point=Buffer.alloc(16);
-  let self=0,host=0,original=0,layout=null;
+  const find=user.func('intptr_t __stdcall FindWindowExW(intptr_t parent, intptr_t after, const char16_t *cls, const char16_t *title)');
+  const owner=user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t h, _Out_ uint32_t *pid)');
+  let self=0,host=0,original=0,layout=null,input=0;
   const child=0x40000000,popup=0x80000000,siblings=0x04000000;
   function detach(){
     if(!host)return true;
@@ -312,14 +314,44 @@ export function createWindowLink(){
     }
     set(self,-16,(get(self,-16)&~(child|popup|siblings))|original);
     place(self,0,0,0,0,0,0x237);
-    host=self=0;layout=null;
+    host=self=input=0;layout=null;
     return true;
   }
   function resize({x,y,width,height},r){
-    layout=r;
+    layout=null;
     point.writeInt32LE(x);point.writeInt32LE(y,4);
-    return !!host&&!!client(host,point)&&
-      !!place(self,0,point.readInt32LE(),point.readInt32LE(4),width,height,0x210);
+    if(!host||!client(host,point))return false;
+    const left=point.readInt32LE(),top=point.readInt32LE(4);
+    if(!place(self,0,left,top,width,height,0x210))return false;
+    if(r)layout={width:r.width,height:r.height,left,top,w:width,h:height};
+    return true;
+  }
+  // Electron can replay a top-level screen origin as child coordinates on
+  // visibility changes. Keep the settled client offset, even with a static host.
+  function restore(){
+    if(!host||!layout||Number(parent(self,1))!==host||!rect(self,point))return false;
+    const {left,top,w,h}=layout;
+    const width=point.readInt32LE(8)-point.readInt32LE(0);
+    const height=point.readInt32LE(12)-point.readInt32LE(4);
+    if(!client(host,point))return false;
+    if(point.readInt32LE()===left&&point.readInt32LE(4)===top&&w===width&&h===height)return false;
+    return !!place(self,0,left,top,w,h,0x210);
+  }
+  // Electron can leave its input child hidden after a parented surface
+  // reappears. Only restore the exact child that was visible before hiding.
+  function ownInput(){
+    if(!host||Number(parent(self,1))!==host)return 0;
+    const h=Number(find(self,0,'Chrome_RenderWidgetHostHWND',null)),pid=[0];
+    return h&&owner(h,pid)&&pid[0]===process.pid&&Number(parent(h,1))===self?h:0;
+  }
+  function rememberInput(){
+    const h=ownInput();
+    input=h&&(get(h,-16)&0x10000000)?h:0;
+  }
+  function restoreInput(){
+    const h=input;input=0;
+    if(!h||ownInput()!==h||(get(h,-16)&0x10000000))return false;
+    return !!place(h,0,0,0,0,0,0x257); // show without moving, activating or reordering
   }
   function attach(widget,handle){
     if(handle===host&&host&&Number(parent(self,1))===host)return true;
@@ -351,7 +383,7 @@ export function createWindowLink(){
     const x=point.readInt32LE(),y=point.readInt32LE(4);
     return {x,y,width:point.readInt32LE(8)-x,height:point.readInt32LE(12)-y};
   }
-  return {attach,detach,resize,create,bounds,get host(){return host;},invalidate(){layout=null;},
+  return {attach,detach,resize,restore,rememberInput,restoreInput,create,bounds,get host(){return host;},invalidate(){layout=null;},
     sameSize:r=>!!layout&&layout.width===r.width&&layout.height===r.height};
 }
 

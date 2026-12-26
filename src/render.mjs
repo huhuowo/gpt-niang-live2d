@@ -21,21 +21,30 @@ const attention=createAttention(),wings=createWings();
 const acting=createActing(),pursue=createPursuit(),sway=createSway(),origin={x:0,y:0};
 const clock=createScheduler(),visit=createVisit(),companion=createCompanionship();
 const typing=createTypingLook(),wake=createWake(),peek=createPeekMotion(),face=createPeekFace();
-let shift,nextAccent=0,readingFromBelow=false;
+let shift,nextAccent=0,accentUntil=-Infinity,readingFromBelow=false;
 function placePortrait(now,sleep){
   const p=geometry.peek;
   if(!p&&!shift&&!peek.resting)return;
-  const {at,moving,cue,resting}=peek.frame(now,geometry,features,{held:!!drag});
-  if(cue&&features.companion&&!sleep)face.cue(cue,now,features,p?.side);
-  if(shift?.x===at.x&&shift.y===at.y&&shift.z===at.z&&shift.moving===moving&&shift.room===p?.room)return;
+  const busy=bench&&!data.testVisit||state!=='idle'||typing.active||gesture||acting.pending||cardLook||
+    invite||now-starAt<2100||now-wingAt<1650||
+    cursor.inside||cursor.blocked||doze>=.35||wake.remaining(now)>0;
+  const accent=now<expressUntil||now<accentUntil;
+  const {at,moving,cue,resting,temporary}=peek.frame(now,geometry,features,{held:!!drag,busy,sleep,accent});
+  if(cue&&features.companion&&!sleep){
+    // A small upward glance and a smile, without a second random gesture.
+    const style=temporary?{...features,expressionChance:0}:features;
+    face.cue(cue,now,style,p?.side);
+  }
+  if(shift?.x===at.x&&shift.y===at.y&&shift.z===at.z&&shift.moving===moving&&
+     shift.room===p?.room&&shift.temporary===temporary)return;
   if(!shift&&!moving&&!at.x&&!at.y&&at.z===1)return;
   const visible=!!(at.x||at.y||at.z!==1||moving);
-  shift=visible?{...at,moving,room:p?.room}:null;
+  shift=visible?{...at,moving,temporary,room:p?.room}:null;
   const crop=p?geometry.girl.height-(p.room-at.y)/at.z:0;
   stage.style.clipPath=crop>0?'inset(0 0 '+crop+'px)':'';
   stage.style.transformOrigin='top center';
   stage.style.transform=visible?'translate('+at.x+'px,'+at.y+'px) scale('+at.z+')':'';
-  send('offset',{...at,moving,resting});
+  send('offset',{...at,moving,resting,temporary});
 }
 let disposed=false,features,expressUntil=-Infinity,cardLook=null,quotaAt=-Infinity,doze=0;
 let startedWork=null,stretch=false,turnAt=-Infinity,lastBurst=-Infinity,invite=null;
@@ -248,8 +257,8 @@ function draw(){
     const reading=typing.apply(action,now,readingFromBelow);
     const allowed=features.companion&&state==='idle'&&!gesture&&!reaction&&!cardLook&&
       !invite&&now-starAt>=2100&&!drag&&wake.remaining(now)===0&&doze<.35;
-    if(!bench&&allowed&&features.glances&&!reading&&!cursor.inside&&now>=nextAccent){
-      if(nextAccent&&now>=expressUntil)face.cue('idle',now,features,Math.random()<.5?-1:1);
+    if(!bench&&allowed&&features.glances&&!reading&&!cursor.inside&&!shift?.temporary&&now>=nextAccent){
+      if(nextAccent&&now>=expressUntil&&face.cue('idle',now,features,Math.random()<.5?-1:1))accentUntil=now+1390;
       nextAccent=now+features.interactionGap*(.66+Math.random()*.58)*1000;
     }
     const expressive=face.apply(action,now,features,allowed);
@@ -467,6 +476,8 @@ function update(kind,value){
   if(kind==='run'){
     running=!!value;clearTimeout(timer);stamp=0;epoch++;
     if(!running){
+      cancelGrip();
+      accentUntil=-Infinity;
       typing.event('cancel');peek.avoid(false,now);face.reset();nextAccent=0;cancelRead();wingAt=starAt=turnAt=expressUntil=quotaAt=-Infinity;pulse=0;
       wake.clear();acting.clear();gesture=null;invite=null;sway.reset();visit.reset();companion.reset();
     }
@@ -486,11 +497,23 @@ function update(kind,value){
 let drag=null;
 const pointerEvents=new AbortController();
 const listen={capture:true,signal:pointerEvents.signal};
+function cancelGrip(){
+  if(!drag)return;
+  const {id}=drag;
+  drag=null;
+  if(stage.hasPointerCapture(id))stage.releasePointerCapture(id);
+  peek.resume(performance.now());
+  send('cancel');
+}
+window.addEventListener('contextmenu',cancelGrip,listen);
 // The HWND is already clipped to the character and bubble. During a CSS
 // transform the visible face may target the document instead of the canvas.
 // Accept both, but never steal a bubble click or click through an overlay.
 window.addEventListener('pointerdown',e=>{
-  if(!player||drag||e.button!==0||!stage.isConnected)return;
+  if(!running||!player||!stage.isConnected||e.pointerType==='touch'&&!e.isPrimary)return;
+  // A new primary down supersedes a lost up, even if the OS reused its id.
+  cancelGrip();
+  if(e.button!==0)return;
   const target=e.target;
   if(target!==stage&&(!shift||target!==document.body&&target!==document.documentElement))return;
   const box=stage.getBoundingClientRect();
@@ -507,6 +530,7 @@ window.addEventListener('pointerdown',e=>{
 },listen);
 function moveGrip(e){
   if(!drag||drag.id!==e.pointerId)return;
+  if(e.type==='pointermove'&&e.pointerType==='mouse'&&!(e.buttons&1))return cancelGrip();
   const dx=e.screenX-drag.x,dy=e.screenY-drag.y;
   if(!drag.moved&&Math.hypot(dx,dy)<4)return;
   if(drag.dx===dx&&drag.dy===dy)return;
@@ -516,12 +540,13 @@ function moveGrip(e){
 window.addEventListener('pointermove',moveGrip,listen);
 function finish(e){
   if(!drag||drag.id!==e.pointerId)return;
+  if(e.type!=='pointerup'||e.button!==0)return cancelGrip();
   // A coalesced move can leave the final screen coordinate only on pointerup.
-  if(e.type==='pointerup')moveGrip(e);
+  moveGrip(e);
   const {moved,part}=drag;drag=null;
   if(moved)peek.resume(performance.now());
-  else if(e.type==='pointerup')peek.tap(performance.now());
-  send('release',!moved&&e.type==='pointerup'?part:null);
+  else peek.tap(performance.now());
+  send('release',moved?null:part);
 }
 for(const type of ['pointerup','lostpointercapture','pointercancel'])window.addEventListener(type,finish,listen);
 async function start(){

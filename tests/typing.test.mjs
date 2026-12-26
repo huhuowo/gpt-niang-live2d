@@ -361,3 +361,98 @@ test('reading fades into and out of the underlying mouth pose after a long pause
     assert.equal(sample(5451),rest);
   }
 });
+
+test('only a deep manual crop occasionally reveals the eyes, then restores the exact pinned pose',()=>{
+  for(const [wide,peekReveal,speed,gap,r] of [[true,.27,650,45,0],[true,.29,250,45,1],[false,.33,1400,20,.5]]){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal,peekSpeed:speed,interactionGap:gap});
+    geo.wide=wide;
+    const m=createPeekMotion(()=>r),frame=t=>m.frame(t,geo,f);
+    const base=frame(0).at,start=gap*(560+540*r),top=start+speed,end=top+1000+1000*r;
+    assert.deepEqual(frame(start-1).at,base);
+    const first=frame(start);
+    assert.equal(first.cue,'up');
+    assert.deepEqual(first.at,base);
+    const mid=frame(start+speed/2),high=frame(top);
+    assert(high.at.y<mid.at.y&&mid.at.y<base.y);
+    assert.equal(high.cue,'back');
+    assert(high.resting&&high.temporary&&!high.moving);
+    assert.equal(high.at.x,base.x);
+    assert.equal(high.at.z,1);
+    assert(Math.abs((geo.peek.room-high.at.y)/geo.girl.width-(wide?.38:.44))<1e-6);
+    assert.deepEqual(frame(end-1).at,high.at);
+    assert.deepEqual(frame(end).at,high.at);
+    const falling=frame(end+speed/2);
+    assert(falling.temporary&&falling.at.y>high.at.y&&falling.at.y<base.y);
+    const done=frame(end+speed);
+    assert.deepEqual(done.at,base);
+    assert(!done.temporary&&!done.moving&&done.resting);
+    assert.deepEqual(frame(end+speed+1).at,base);
+    assert.equal(frame(end+speed+1+start).cue,'up');
+    assert.equal(geo.peek.reveal,peekReveal);
+    assert.equal(f.peekReveal,peekReveal);
+  }
+});
+
+test('a pending or ongoing look yields to presence, typing, cards, sleep, dragging and explicit taps',()=>{
+  for(const block of ['presence','typing','busy','sleep','held','tap','off']){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.27});
+    const m=createPeekMotion(()=>0),frame=(t,ctx)=>m.frame(t,geo,f,ctx);
+    const base=frame(0).at;
+    frame(25200);
+    const partial=frame(25550).at;
+    assert(partial.y<base.y);
+    const ctx={[block]:true};
+    if(block==='presence')m.resume(25551);
+    if(block==='typing')m.avoid(true,25551);
+    if(block==='tap')m.tap(25551);
+    if(block==='off')f.companion=false;
+    assert.deepEqual(frame(25551,ctx).at,partial);
+    if(block==='held')assert.deepEqual(frame(26500,ctx).at,partial);
+    if(block==='tap')assert(frame(25751).at.y<partial.y);
+    frame(27000);
+    assert.deepEqual(frame(28000).at,base);
+    if(block==='typing')m.avoid(false,28001);
+    f.companion=true;
+    assert.deepEqual(frame(28002).at,base);
+    assert.deepEqual(frame(48000).at,base);
+    assert.equal(geo.peek.reveal,.27);
+  }
+});
+
+test('idle accents defer a due look without repeatedly drawing a new interval',()=>{
+  const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.27});
+  const m=createPeekMotion(()=>.8),frame=(t,accent=false)=>m.frame(t,geo,f,{accent});
+  const base=frame(0).at;
+  frame(34000,true);frame(35390);
+  assert.deepEqual(frame(44640,true).at,base);
+  assert.equal(frame(45000).cue,'up');
+  assert(frame(45650).at.y<base.y);
+});
+test('a long hold part way down resumes at the last visible pose on release',()=>{
+  const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.27});
+  const m=createPeekMotion(()=>0),frame=(t,held=false)=>m.frame(t,geo,f,{held});
+  const base=frame(0).at;
+  frame(25200);frame(25850);frame(26850);
+  const partial=frame(26950).at;
+  assert(partial.y<base.y);
+  frame(26951,true);frame(27700,true);m.tap(27701);
+  assert.deepEqual(frame(27701).at,partial);
+  assert.deepEqual(frame(28400).at,base);
+});
+test('a shallow crop, automatic descent or ongoing interruption never prompts a spontaneous lift',()=>{
+  for(const [raw,ctx] of [
+    [{peekReveal:.31},{}],[{companion:false},{}],[{peekPinned:false,idlePeek:true},{}],
+    [{},{busy:true}],[{},{sleep:true}],[{},{held:true}]
+  ]){
+    const {geo,f}=fixturePeek({peekPinned:true,peekReveal:.27,...raw});
+    const m=createPeekMotion(()=>0);
+    m.frame(0,geo,f);
+    m.frame(15000,geo,f,ctx);
+    const base=m.frame(17000,geo,f,ctx).at;
+    for(const time of [25200,25850,51000,51700,90000]){
+      const state=m.frame(time,geo,f,ctx);
+      assert.deepEqual(state.at,base);
+      assert(!state.temporary&&!state.cue);
+    }
+  }
+});

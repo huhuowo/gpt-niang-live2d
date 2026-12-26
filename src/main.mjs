@@ -170,7 +170,7 @@ function canType(now){
 function keyboardActivity(){
   const now=performance.now();
   if(s.naps)activity();
-  if(s.idlePeek&&draw&&geo?.peek&&now-lastPresence>250&&desktop.foregroundIs(activeHandle)){
+  if(draw&&geo?.peek&&(s.idlePeek||geo.peek.pinned&&s.companion)&&now-lastPresence>250&&desktop.foregroundIs(activeHandle)){
     lastPresence=now;send('presence');
   }
   if(s.typingAvoid&&!press)avoid.activity(now,avoidanceHost());
@@ -297,7 +297,9 @@ function moveWithHost(){
   else position();
 }
 function position(){
-  const effective=framing(previewSettings||s);
+  // A drag is a layout preview. It must never reach saved settings through
+  // startup callbacks, model reloads or destruction of the parent window.
+  const effective=framing(previewSettings||(press?.placement?{...s,...press.placement}:s));
   const {wide,zoom}=view(effective);
   // Discard vertical offsets from old free-floating profiles. They must
   // never become a second floor after a scale change or reattach.
@@ -334,6 +336,12 @@ function setHidden(value){
   }
   syncWindow();
 }
+function cancelPress(){
+  // A capture overlay can swallow button-up. Never commit a partial drag.
+  const interrupted=press?.placement||press?.relayout;
+  press=null;
+  if(interrupted&&!hostHidden)position();
+}
 function syncWindow(){
   if(!alive()||!ready||bench)return;
   fullscreen=!manualHide&&!hostHidden&&desktop.otherFullscreen(win);
@@ -341,6 +349,7 @@ function syncWindow(){
   if(win.isAlwaysOnTop()!==!s.followHost)win.setAlwaysOnTop(!s.followHost);
   if(visible===draw&&win.isVisible()===visible){
     if(visible&&s.followHost)alignLayer();
+    if(visible&&!press&&link?.restore())lastBounds=surfaceBounds();
     return;
   }
   draw=visible;excitement.reset();stroke.reset();desktop.setMusicEnabled(draw&&music);
@@ -348,7 +357,12 @@ function syncWindow(){
   if(visible){
     lastCursor='';updateRegion();checkPointer();win.showInactive();
     if(s.followHost)alignLayer();
-  }else {press=null;avoid.clear();hit(false);win.hide();}
+  }else {
+    cancelPress();
+    avoid.clear();link?.rememberInput();hit(false);win.hide();
+  }
+  if(link?.restore())lastBounds=surfaceBounds();
+  if(visible)link?.restoreInput();
   send('run',visible);panel.reset();
   const eligible=s.followHost&&!manualHide&&isAstra&&s.companion&&s.glances&&s.followMouse;
   if(greet(performance.now(),visible,eligible&&(!visible||(
@@ -437,6 +451,9 @@ function tick(){
     frame=getFrame();
     const changed=(old&&hostRect&&(old.x!==hostRect.x||old.y!==hostRect.y))||!prev||prev.left!==frame.left||prev.right!==frame.right||
        prev.top!==frame.top||prev.bottom!==frame.bottom;
+    // A held click can span a host resize. The next tick already sees the
+    // new frame, so remember to settle the bottom edge on up or cancel.
+    if(press&&changed)press.relayout=true;
     if(!hostHidden&&!press&&(!lastBounds||changed)){
       if(changed&&activeHandle&&draw)movingUntil=performance.now()+140;
       moveWithHost();
@@ -764,7 +781,10 @@ ipcMain.on('event',async(e,k,v)=>{
       sampling.timer.unref();
     }
     desktop.setMusicEnabled(!manualHide&&!hostHidden&&music);
-    if(manualHide||hostHidden||desktop.otherFullscreen(win)){win.hide();send('run',false);}
+    if(manualHide||hostHidden||desktop.otherFullscreen(win)){
+      if(win.isVisible())link?.rememberInput();
+      win.hide();send('run',false);
+    }
     syncWindow();send('config',geo);send('state',work);showCard();
   }
   if(bench)return;
@@ -776,12 +796,14 @@ ipcMain.on('event',async(e,k,v)=>{
     await warn('角色绘制失败，请检查模型和 WebGL 2 支持。可以从托盘重新导入。');
     if(lastGood&&s.model!==lastGood)reload({model:lastGood,zoom:undefined});
   }
+  if(!draw&&(k==='press'||k==='drag'||k==='release'))return;
+  if(press&&(k==='cancel'||k==='press'||k==='menu'))cancelPress();
   const wakingPress=k==='press'&&nap.asleep;
   if(k==='menu'||k==='press'||k==='next'||k==='engaged'){typing.clear();activity();}
   if(k==='menu')panel.open();
   if(k==='next')scene.bubbleClick();
   if(k==='refresh'&&!scene.collapsed)scene.refreshInside();
-  if(k==='scale'&&[1,-1].includes(v))applySetting('scale',s.scale+v*.05);
+  if(k==='scale'&&!press&&[1,-1].includes(v))applySetting('scale',s.scale+v*.05);
   if(k==='press'){
     endPreview();
     const box=surfaceBounds();
@@ -789,7 +811,7 @@ ipcMain.on('event',async(e,k,v)=>{
     if(geo.peek){
       const g=shiftedGirl(geo.girl,offset);
       press.at={cx:box.x+g.x+g.width/2,top:box.y+g.y,z:offset?.z??1,
-        temporary:avoid.active||(offset?.z??1)<1};
+        temporary:avoid.active||!!offset?.temporary||(offset?.z??1)<1};
     }
     excitement.reset();stroke.reset();
   }
@@ -801,11 +823,16 @@ ipcMain.on('event',async(e,k,v)=>{
     const moved=s.followHost
       ?dockDrag(press.origin,frame,wide,press.cx+v.dx)
       :drag(framing(press.origin),frame,press.box,v.dx,v.dy,wide);
-    s={...moved,trim:s.trim,lens:s.lens};position();
+    const {side,anchor,left,right,bottom}=moved;
+    press.placement={side,anchor,left,right,bottom};
+    position();
   }
   if(k==='release'&&press){
-    const justWoke=press.wakingPress,rebase=!!press.grab;
-    if(rebase&&geo.peek?.drag)Object.assign(s,finishGrip(geo,press.grab,press.origin));
+    // The capture overlay may be up before the next visibility poll.
+    if(desktop.otherFullscreen(win))return cancelPress();
+    const justWoke=press.wakingPress,rebase=!!press.grab||!!press.relayout;
+    if(press.placement)Object.assign(s,press.placement);
+    if(press.grab&&geo.peek?.drag)Object.assign(s,finishGrip(geo,press.grab,press.origin));
     press=null;
     if(rebase)position();
     if(['pat','cheek','wave','winkLeft','winkRight'].includes(v)){
